@@ -22,8 +22,10 @@ from transport import SECRET_PARAMETERS, ResearchError, allowed, hostname, reque
 # Bounded plans: `native` = host-bound API, `broad` = web syntax, `communities`
 # = site narrowing. Yep ignores site: (2026-10-18), so it narrows only explicit
 # sites; HN search is AND-only.
+# The one broad engine measured to honour site: (Bing ignores it, 2026-11-30).
+SITE_ENGINE = 'mojeek'
 PRESETS = {
-    'web': {'native': [], 'broad': ['yahoo', 'mwmbl'], 'communities': []},
+    'web': {'native': [], 'broad': ['mojeek', 'bing', 'mwmbl'], 'communities': []},
     'forums': {'native': ['hackernews'], 'broad': [],
                'communities': ['reddit.com', 'news.ycombinator.com', 'stackexchange.com', 'lobste.rs']},
     'code': {'native': ['github', 'github code', 'stackoverflow'], 'broad': [], 'communities': []},
@@ -328,10 +330,9 @@ class Research:
                 if not any(a[0] == [engine] for a in attempts):
                     attempts.append(([engine], query, None, 'original'))
         # One request per engine and site, so one failure never hides another;
-        # Only Yahoo runs site: queries; mwmbl's site: support is unmeasured.
-        if 'yahoo' in names:
+        if SITE_ENGINE in names:
             for site in sites or ([] if spec['broad'] else spec['communities']):
-                attempts.append((['yahoo'], query, site, 'site'))
+                attempts.append(([SITE_ENGINE], query, site, 'site'))
         broad = [e for e in spec['broad'] if e in names]
         if broad and not sites:
             attempts.append((broad, query, None, 'original'))
@@ -375,7 +376,7 @@ class Research:
             use_brave = True
         available = await self.json_request(self.config.search_url.rstrip('/') + '/config')
         names = {e['name'] for e in available.get('engines', []) if isinstance(e, dict) and 'name' in e}
-        wanted = PRESETS[preset]['native'] + PRESETS[preset]['broad'] + (['yahoo'] if sites else [])
+        wanted = PRESETS[preset]['native'] + PRESETS[preset]['broad'] + ([SITE_ENGINE] if sites else [])
         warnings = [f'ENGINE_UNAVAILABLE: {e}' for e in dict.fromkeys(wanted) if e not in names]
         attempts, failures, fallbacks, records = [], [], [], {}
         brave = {'used': 0, 'cache_hits': 0, 'refusal': None}
@@ -457,7 +458,7 @@ class Research:
 
         # Stage two, at most once: reformulate empty AND-only APIs, fill gaps.
         retry = [(e, keywords(q)) for (e, q, site, form), n in zip(stage_one, counts)
-                 if n == 0 and site is None and e[0] not in ('yahoo', 'mwmbl') and keywords(q) not in ('', q)]
+                 if n == 0 and site is None and e[0] not in ('mojeek', 'bing', 'mwmbl') and keywords(q) not in ('', q)]
         if retry:
             await asyncio.gather(*(run(e, k, None, 'keywords') for e, k in retry))
             fallbacks.append({'from': 'full query', 'to': 'keywords', 'reason': 'AND-only search API returned nothing',

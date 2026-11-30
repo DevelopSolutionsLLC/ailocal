@@ -30,7 +30,7 @@ outgoing:
 #
 # General web is the default for LiteLLM searches. Developer registries and
 # research sources belong to their own categories and remain reachable by bang.
-# Yahoo and Yep are keyless. Brave is deliberately NOT a SearXNG engine: the
+# Mojeek, Bing and mwmbl are keyless. Brave is deliberately NOT a SearXNG engine: the
 # braveapi engine discards Brave's quota headers, so every Brave request goes
 # through the research MCP's budget ledger instead (docs/decisions.md, 014).
 #
@@ -53,8 +53,9 @@ use_default_settings:
       # path, and unlike wikipedia they populate results[].
       - arxiv
       - crossref
-      # Keyless general web; both declare require_api_key: False upstream.
-      - yahoo
+      # Keyless general web; each declares require_api_key: False upstream.
+      - mojeek
+      - bing
       - mwmbl
       - wiby
       # Code forges. github code takes a token; see its entry.
@@ -156,13 +157,24 @@ engines:
   # The `general` category is what LiteLLM's web search queries -- it sends no
   # categories. Before issue #8 the registries above were ALSO general, so a
   # question like "how long to boil an egg" came back as npm packages. Now
-  # general is two keyless engines, so one provider's outage does not mean zero
-  # web results and no general search spends a metered allowance. #140: yep's
-  # endpoint was retired; mwmbl is a non-profit index with its own keyless API.
-  - name: yahoo
-    shortcut: yh
+  # general is three keyless engines, so one provider's outage does not mean
+  # zero web results and no general search spends a metered allowance. #140:
+  # yep's endpoint was retired; mwmbl is a non-profit index with its own API.
+  # #148: yahoo answered 500 from 2026-11-16 on this image. Upstream ships
+  # mojeek inactive for a proof-of-work CAPTCHA, none seen in 7 queries; it
+  # honours site:. bing's HTTP/3 connection is dropped here; over HTTP/2 it
+  # answers but ignores site:, so the research tool sends site: to mojeek.
+  - name: mojeek
+    shortcut: mjk
     categories: [general]
     timeout: 6.0
+    inactive: false
+    disabled: false
+  - name: bing
+    shortcut: bi
+    categories: [general]
+    timeout: 6.0
+    enable_http3: false
     disabled: false
   - name: mwmbl
     shortcut: mwm
