@@ -42,7 +42,7 @@ class Backend:
             q = args.get('q', [''])[0]
             domain = q.split('site:')[-1] if 'site:' in q else 'docs.example.org'
             if path == '/config':
-                data = {'engines': [{'name': e} for e in ('yahoo', 'mwmbl', 'github', 'stackoverflow', 'hackernews',
+                data = {'engines': [{'name': e} for e in ('mojeek', 'bing', 'mwmbl', 'github', 'stackoverflow', 'hackernews',
                                                           'meta.discourse', 'openalex', 'arxiv')]}
             elif path.startswith('/brave?'):
                 self.brave.append(headers)
@@ -117,7 +117,7 @@ class Search(unittest.IsolatedAsyncioTestCase):
         # No provider answered: the error names each one, not the query.
         down = R.Research(R.Config(self.url, self.url + '/v1', 'fixture-model', 'fixture-secret', Path(self.tmp),
                                    True, brave_key=BRAVE_KEY, brave_url='http://127.0.0.1:9'))
-        with self.assertRaisesRegex(T.ResearchError, r'^ENGINES_FAILED: .*yahoo: HTTP error.*mwmbl: HTTP error.*brave: '):
+        with self.assertRaisesRegex(T.ResearchError, r'^ENGINES_FAILED: .*mojeek: HTTP error.*bing: HTTP error.*mwmbl: HTTP error.*brave: '):
             await down.search('engines-down outage')
         with self.assertRaises(T.ResearchError) as error:
             await down.search('engines-down outage', use_brave=False)
