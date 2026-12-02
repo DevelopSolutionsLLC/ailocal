@@ -427,10 +427,10 @@ def check_generation(token: str, alias: str) -> CheckResult:
     return CheckResult("generation", PASS, f"{alias} answered ({content.strip()[:40]})")
 
 
-#: Default checks' only query: `!wp` hits free Wikipedia; a bare query fans
+#: Default checks' only query: `!arx` hits keyless arXiv; a bare query fans
 #: out to every engine, incl. token-backed ones that spend quota.
-FREE_ENGINE_QUERY = "!wp test"
-FREE_ENGINE_NAME = "wikipedia"
+FREE_ENGINE_QUERY = "!arx test"
+FREE_ENGINE_NAME = "arxiv"
 
 
 def _searxng_state() -> CheckResult | None:

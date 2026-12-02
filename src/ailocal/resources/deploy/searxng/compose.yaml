@@ -19,12 +19,12 @@
 services:
 
   searxng:
-    # PINNED BY DIGEST (2026-10-18). `latest` is a FLOATING tag -- it moved
+    # PINNED BY DIGEST (2026-12-02). `latest` is a FLOATING tag -- it moved
     # under us mid-audit, which is precisely why no production service may
     # depend on it. `ailocal audit` scans the running image's layers with trivy
     # on every run (#159); a scan made when a digest is pinned goes stale.
     # To upgrade: pull, scan, run the gate, then update this line.
-    image: searxng/searxng:2026.10.17-1c10abe2d@sha256:8bdd9aa136b2dc3b9332cf24714fa34a375b8a1949a1201ec900c24d7378596e
+    image: searxng/searxng:2026.12.1-21ec6283b@sha256:d33fb80abb0cfc1fcb131d2d6eb85f9de0db11c6b0c37b173f2131611cc5566e
     container_name: ${AILOCAL_SEARXNG_CONTAINER:-ailocal-searxng}
     restart: unless-stopped
     mem_limit: 512m

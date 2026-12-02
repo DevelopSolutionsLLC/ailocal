@@ -42,7 +42,6 @@ use_default_settings:
       - duckduckgo
       - github
       - stackoverflow
-      - wikipedia
       - askubuntu
       - superuser
       - mdn
@@ -50,7 +49,7 @@ use_default_settings:
       - npm
       - docker hub
       # Research tier: API-backed and keyless, so never on the scraper/CAPTCHA
-      # path, and unlike wikipedia they populate results[].
+      # path, and they populate results[].
       - arxiv
       - crossref
       # Keyless general web; each declares require_api_key: False upstream.
@@ -74,6 +73,9 @@ use_default_settings:
       # semantic scholar is deliberately absent: its public API rate-limits hard
       # enough that it returns nothing under normal use, which reads as a broken
       # engine rather than a throttled one.
+      # wikipedia is absent: from 2026.12.1 it registers only with
+      # general.contact_url, which puts an operator contact in the User-Agent
+      # sent to Wikipedia and mwmbl.
 
 engines:
   # ── Scraped general-web: opt-in only ────────────────────────────────────────
@@ -99,13 +101,6 @@ engines:
     shortcut: so
     categories: [it]
     disabled: false
-
-  # Wikipedia returns infobox content that is not model-visible downstream, so it
-  # adds latency without adding retrievable text.
-  - name: wikipedia
-    shortcut: wp
-    categories: [general]
-    disabled: true
 
   # ── API-backed engines ──────────────────────────────────────────────────────
   - name: askubuntu
@@ -160,7 +155,7 @@ engines:
   # general is three keyless engines, so one provider's outage does not mean
   # zero web results and no general search spends a metered allowance. #140:
   # yep's endpoint was retired; mwmbl is a non-profit index with its own API.
-  # #148: yahoo answered 500 from 2026-11-16 on this image. Upstream ships
+  # #148: yahoo answered 500 from 2026-11-16 on 2026.10.17. Upstream ships
   # mojeek inactive for a proof-of-work CAPTCHA, none seen in 7 queries; it
   # honours site:. bing's HTTP/3 connection is dropped here; over HTTP/2 it
   # answers but ignores site:, so the research tool sends site: to mojeek.
@@ -210,7 +205,7 @@ engines:
     shortcut: srht
     categories: [it]
     disabled: false
-  # GitLab is absent on purpose: "unexpected crash" in this image (2026-10-18).
+  # GitLab is absent on purpose: "unexpected crash" in 2026.10.17 (2026-10-18).
   - name: crates.io
     shortcut: crates
     categories: [it]
