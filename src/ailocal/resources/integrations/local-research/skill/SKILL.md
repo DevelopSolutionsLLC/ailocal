@@ -20,6 +20,7 @@ Search with the tool named exactly `mcp__research__search`. It is loaded at sess
 | opinions, experience, community discussion | `forums` |
 | repositories, libraries, code examples | `code` |
 | academic papers | `research` |
+| encyclopedic background, definitions, history | `wikipedia` |
 
 ## Refine until the sources answer
 

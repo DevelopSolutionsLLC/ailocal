@@ -104,7 +104,11 @@ class Search(unittest.IsolatedAsyncioTestCase):
                 with self.assertRaisesRegex(T.ResearchError, 'INVALID_CITATIONS'):
                     await self.r.answer(f'q{i}', DOCS)
 
-    async def test_a_failed_search_names_each_cause_and_never_the_brave_key(self):
+    async def test_a_search_keeps_its_scope_and_a_failure_names_each_cause_never_the_key(self):
+        # The wikipedia preset narrows Mojeek to English Wikipedia (#163).
+        wiki = await self.r.search('ownership types', preset='wikipedia', use_brave=False)
+        self.assertEqual({urlsplit(s['url']).hostname for s in wiki['sources']}, {'en.wikipedia.org'})
+        self.assertEqual([(a['engines'], a['site']) for a in wiki['attempts']], [(['mojeek'], 'en.wikipedia.org')])
         result = await self.r.search('task groups', DOCS)
         self.assertEqual([h.get('X-Subscription-Token') for h in self.backend.brave], [BRAVE_KEY])
         self.assertNotIn(BRAVE_KEY, json.dumps(result))
