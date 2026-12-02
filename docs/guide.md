@@ -152,7 +152,7 @@ Start with `ailocal check`: it names a fix for anything wrong and exits `0` heal
 - **Ollama is unavailable.** The daemon is down or on another address. `launchctl kickstart -k gui/$(id -u)/com.ailocal.ollama`; if Ollama listens elsewhere, export `OLLAMA_HOST`, the one variable every subsystem reads.
 - **New model loads fail with `llama-server binary not found`.** The file launchd started from is gone (the app was replaced by the cask, or a cask upgrade has not yet been picked up by `ollama-watch`); resident models keep answering. `ailocal check` names both programs; `ailocal install` rewrites the agent for the `PATH` ollama and restarts it.
 - **A required model is missing.** The tier changed or a pull failed; `ailocal check` names it. Run `ailocal install`.
-- **Search returns nothing.** SearXNG is not running; `ailocal check` reports `searxng` (reachable), `searxng-query` (one free-engine search) and `brave-key` (configuration only, no Brave query). Run `ailocal start`. No Brave key is a supported configuration.
+- **Search returns nothing.** SearXNG is not running; `ailocal check` reports `searxng` (reachable), `searxng-query` (one keyless arXiv search) and `brave-key` (configuration only, no Brave query). Run `ailocal start`. No Brave key is a supported configuration.
 - **State-root permissions are wrong.** Expect `0700` on `~/.local/state/ailocal` and `0600` on `searxng/settings.yml` and the Brave ledger; `chmod` them before using search.
 - **A SearXNG bot-detection line at startup** is expected on a single-user instance.
 
