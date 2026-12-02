@@ -667,6 +667,13 @@ def _running_digest(repo: str) -> tuple[str, str]:
     return "", ""
 
 
+def container_image_id(name: str) -> str:
+    """Return the ID of the image a container was created from, or ""."""
+    if not name:
+        return ""
+    return _run(["docker", "inspect", name, "--format", "{{.Image}}"]).stdout.strip()
+
+
 def check_no_drift(images: list[str]) -> list[CheckResult]:
     """Check the running digest is the declared one; they diverge silently."""
     from ailocal import environment
@@ -769,6 +776,17 @@ def check_tls() -> list[CheckResult]:
                         remediation="ailocal bind lan && ailocal start") for p in problems] \
         or [CheckResult("tls", PASS, f"TLS certificate for {bind} verifies against the ailocal CA; "
                                      "keys are 0600")]
+
+
+def check_image_scanner() -> CheckResult:
+    """Check trivy is installed; without it no image layer is ever scanned."""
+    from ailocal import imagescan
+    found = shutil.which("trivy")
+    if found:
+        return CheckResult("image-scanner", PASS, f"trivy present ({found})")
+    return CheckResult("image-scanner", FAIL,
+                       "trivy not installed — `ailocal audit` cannot scan image layers and "
+                       "reports every running image unverified", remediation=imagescan.INSTALL)
 
 
 def check_provenance(images: list[str]) -> list[CheckResult]:
@@ -897,7 +915,7 @@ def supply_chain_checks(check_update: bool = False) -> list[CheckResult]:
                             "docker not installed — cannot assess container posture")]
     images = declared_images()
     results = check_pinned(images) + check_no_drift(images) + check_tls() \
-        + check_loopback() + check_provenance(images)
+        + check_loopback() + [check_image_scanner()] + check_provenance(images)
     if check_update:
         results += check_updates(images)
     return results

@@ -100,7 +100,7 @@ with mock.patch.multiple(services, _run=docker, declared_images=lambda: IMAGES,
     notes = (update.interpreter_notes(LITELLM_IMAGE, "", "unpulled")
              + update.interpreter_notes(LITELLM_IMAGE, "", "pulled"))
 got = [(i["container"], i["version"], i["notes"]) for i in doc["interpreters"]]
-check(doc["schema_version"] == 3
+check(doc["schema_version"] == 4
       and got == [("ailocal-litellm", "3.13.17", []), ("", "", ["not running"])]
       and "not pulled" in notes[0] and notes[1] == "candidate ships CPython 3.13.17"
       and not any(c[1] == "run" and "unpulled" in c for c in ran)

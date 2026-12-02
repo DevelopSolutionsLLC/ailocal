@@ -85,6 +85,7 @@ def _suites(full: bool) -> list:
             ("launchers: claude-local and codex-local env, failure, scope", [py, "tests/launchers.py"]),
             ("install: model provenance, owned config, launchd, teardown", [py, "tests/install.py"]),
             ("audit and update reporting", [py, "tests/audit.py"]),
+            ("image-layer scan: findings, never clean unscanned, required trivy", [py, "tests/imagescan.py"]),
             ("patched Ollama runtime", [py, "tests/ollama-patch.py"]),
             ("gateway: tool repair and proxy auth", [py, "tests/gateway.py"]),
             ("gateway in the proxy image: hook import, reasoning effort, tool identity, loop guard",
