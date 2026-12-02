@@ -30,6 +30,10 @@ PRESETS = {
                'communities': ['reddit.com', 'news.ycombinator.com', 'stackexchange.com', 'lobste.rs']},
     'code': {'native': ['github', 'github code', 'stackoverflow'], 'broad': [], 'communities': []},
     'research': {'native': ['arxiv', 'openalex', 'crossref'], 'broad': [], 'communities': []},
+    # Mojeek's site: index, not SearXNG's wikipedia engine: that one needs a
+    # contact URL sent to Wikipedia and mwmbl (#163). English; other
+    # languages through sites.
+    'wikipedia': {'native': [], 'broad': [], 'communities': ['en.wikipedia.org']},
     'brave': {'native': [], 'broad': [], 'communities': []},
 }
 NATIVE_HOSTS = {'hackernews': 'news.ycombinator.com', 'meta.discourse': 'meta.discourse.org',
@@ -63,7 +67,8 @@ SEARCH_DESCRIPTION = (
     '- query: distinctive search terms; a short keyword phrase retrieves better than a full sentence.\n'
     '- preset: web (default; documentation and general pages), forums (Reddit, Hacker News, '
     'Stack Exchange, Lobsters), code (GitHub repositories and Stack Overflow; GitHub code search only '
-    'when its token is configured), research (academic papers only).\n'
+    'when its token is configured), research (academic papers only), wikipedia (English Wikipedia '
+    'articles; other languages through sites, for example ["de.wikipedia.org"]).\n'
     '- sites: DNS hostnames to restrict results to, for example ["docs.python.org"]; scope is enforced '
     'on every returned URL.\n'
     '- use_brave: Brave Search is a metered provider. Omit it to let the server add Brave, within the '
@@ -371,7 +376,7 @@ class Research:
         query, sites = self.validate(query, sites)
         preset = preset or 'web'
         if preset not in PRESETS:
-            raise ResearchError('INVALID_PRESET: choose web, forums, code, research or brave')
+            raise ResearchError('INVALID_PRESET: choose web, forums, code, research, wikipedia or brave')
         if preset == 'brave' and use_brave is None:
             use_brave = True
         available = await self.json_request(self.config.search_url.rstrip('/') + '/config')
