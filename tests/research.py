@@ -152,7 +152,7 @@ class Search(unittest.IsolatedAsyncioTestCase):
 
 
 class BraveLedger(unittest.TestCase):
-    def test_spend_never_exceeds_the_budget_even_concurrently_or_with_lost_responses(self):
+    def test_spend_never_exceeds_the_budget_and_a_search_waits_for_the_request_learning_the_period(self):
         path = Path(self.enterContext(tempfile.TemporaryDirectory())) / 'ledger.sqlite3'
         first = B.Ledger(path, 1000).reserve(1000)
         B.Ledger(path, 1000).settle(first, 200, HEADERS, now=1000)
@@ -165,6 +165,20 @@ class BraveLedger(unittest.TestCase):
         threads = [threading.Thread(target=reserve) for _ in range(20)]
         [t.start() for t in threads]; [t.join() for t in threads]
         self.assertEqual(sorted(str(g.refusal) for g in grants), ['BRAVE_BUDGET_EXHAUSTED'] * 16 + ['None'] * 4)
+        # #150: a search racing the request that learns the period waits for it.
+        racing, lost = path.with_name('racing.sqlite3'), path.with_name('lost.sqlite3')
+        held = B.Ledger(racing, 1000).reserve()
+        async def race():
+            asyncio.get_running_loop().call_later(0.3, B.Ledger(racing, 1000).settle, held, 200, HEADERS)
+            return await B.Brave(BRAVE_KEY, B.Ledger(racing, 1000)).search('query')
+        page = json.dumps({'web': {'results': [{'url': 'https://docs.example.org/page'}]}}).encode()
+        with patch.object(B, 'request', AsyncMock(return_value=(200, HEADERS, page))):
+            self.assertEqual(len(asyncio.run(race())), 1)
+            # A reservation that never settles still refuses, after the bound.
+            B.Ledger(lost, 1000).reserve()
+            with patch.object(B, 'ESTABLISHING_WAIT', 0.3), \
+                    self.assertRaisesRegex(T.ResearchError, 'BRAVE_QUOTA_ESTABLISHING'):
+                asyncio.run(B.Brave(BRAVE_KEY, B.Ledger(lost, 1000)).search('query'))
 
 
 class Provisioning(unittest.TestCase):

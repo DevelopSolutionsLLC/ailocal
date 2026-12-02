@@ -5,6 +5,7 @@ Each request is reserved before sending and settled from its outcome.
 """
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Mapping
 from dataclasses import dataclass
 import json
@@ -22,6 +23,9 @@ ENDPOINT = 'https://api.search.brave.com/res/v1/web/search'
 LONGEST_WINDOW = 31 * 86400
 # A reservation older than this was lost with its process; it stays counted.
 ESTABLISHING_SECONDS = 60
+REQUEST_TIMEOUT = 15
+# The request learning the period settles within its timeout; wait that long.
+ESTABLISHING_WAIT = REQUEST_TIMEOUT + 1
 SCOPE = 'Brave requests made through ailocal research on this machine'
 
 
@@ -253,12 +257,16 @@ class Brave:
         if self.session_used >= self.session_cap:
             raise ResearchError('BRAVE_SESSION_CAP')
         grant = self.ledger.reserve()
+        waiting = time.monotonic() + ESTABLISHING_WAIT
+        while grant.refusal == 'BRAVE_QUOTA_ESTABLISHING' and time.monotonic() < waiting:
+            await asyncio.sleep(0.25)
+            grant = self.ledger.reserve()
         if grant.refusal:
             raise ResearchError(grant.refusal)
         self.session_used += 1
         args = urlencode({'q': query, 'count': 10, 'result_filter': result_filter, 'text_decorations': 0})
         try:
-            status, headers, body = await request(self.endpoint + '?' + args, timeout=15,
+            status, headers, body = await request(self.endpoint + '?' + args, timeout=REQUEST_TIMEOUT,
                                                   headers={'X-Subscription-Token': self.key,
                                                            'Accept': 'application/json'})
         except ResearchError as error:
