@@ -540,19 +540,34 @@ def check_searxng_external() -> CheckResult:
               "res=d.get('results') or [];"
               "eng=sorted({e for r in res for e in (r.get('engines') or [r.get('engine')]) if e});"
               "down=['%s (%s)' % tuple(f[:2]) for f in d.get('unresponsive_engines') or [] if len(f) > 1];"
-              "print(len(res));print(','.join(eng));print(', '.join(down))"])
+              "c=json.loads(urllib.request.urlopen('http://searxng:8080/config', timeout=5).read());"
+              "gen=sorted(e['name'] for e in c.get('engines') or []"
+              " if e.get('enabled') and 'general' in (e.get('categories') or []));"
+              "print(len(res));print(','.join(eng));print(', '.join(down));print(','.join(gen))"])
     if r.returncode != 0:
         return CheckResult("searxng-external", WARN, "federated search did not complete",
                            r.stderr.strip()[:200])
-    lines = r.stdout.strip().splitlines()
-    if not lines or lines[0] == "0":
+    # Keep empty lines: each position is one field.
+    lines = (r.stdout.rstrip("\n").split("\n") + [""] * 4)[:4]
+    count, answered, down = lines[0] or "0", lines[1].split(","), lines[2]
+    if count == "0":
         # Zero results from every engine is an outage, not a quiet day.
         return CheckResult("searxng-external", WARN, "federated search returned no results",
-                           f"unresponsive: {lines[2] if len(lines) > 2 and lines[2] else 'none reported'}",
+                           f"unresponsive: {down or 'none reported'}",
+                           "replace the failing engines in deploy/searxng/settings.yml")
+    # An engine that answers nothing for "test" is refused, whatever it says.
+    refused = [e for e in down.split(", ") if e]
+    silent = [f"{e} (no results, no error)" for e in lines[3].split(",")
+              if e and e not in answered and not any(d.startswith(e + " (") for d in refused)]
+    if refused or silent:
+        return CheckResult("searxng-external", WARN,
+                           f"federated search returned {count} result(s) from {lines[1]}, "
+                           f"none from {', '.join(refused + silent)}",
+                           "a search scoped to a failing engine finds nothing",
                            "replace the failing engines in deploy/searxng/settings.yml")
     return CheckResult("searxng-external", PASS,
-                       f"federated search returned {lines[0] if lines else 0} result(s) "
-                       f"from {lines[1] if len(lines) > 1 else 'no engines'} "
+                       f"federated search returned {count} result(s) "
+                       f"from {lines[1] or 'no engines'} "
                        "(keyless external engines queried; no Brave)")
 
 
