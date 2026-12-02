@@ -15,7 +15,8 @@ Images map explicitly to a GitHub repository; unmapped ones are unverified.
 Running versions and digests are audited beside declared ones. Each run writes
 `state_root()/audit/local.json` for Cadence; a week-old record is unverified.
 The record also lists the interpreter each running image ships (`interpreters`),
-which Cadence audits; only a new image changes it.
+which Cadence audits; only a new image changes it. Each running image's layers
+are scanned with trivy (imagescan.py) into one `image-layers` result.
 """
 from __future__ import annotations
 
@@ -32,7 +33,7 @@ from typing import TYPE_CHECKING, Any
 if TYPE_CHECKING:
     from pathlib import Path
 
-SCHEMA_VERSION = 3   # 3: `interpreters`; 2: `modified`, `running` notes, `record`, `mode`
+SCHEMA_VERSION = 4   # 4: `image-layers` results; 3: `interpreters`; 2: `record`, `mode`
 
 CLEAN = "clean"
 AFFECTED = "affected"
@@ -64,7 +65,9 @@ OLLAMA_REPO = "ollama/ollama"
 
 #: Stated in every report so a clean result is never read as wider than it is.
 COVERAGE_GAPS = [
-    "container image layers are not scanned; use trivy on the running image ID (docs/maintenance.md)",
+    "image layers: trivy reads the package inventory, not call paths; findings below high, or "
+    "with no fixed package, are counted in a note, and a declared image that is not running "
+    "is not scanned",
     "the running Ollama daemon is identified by /api/version only; payload integrity is `ailocal check`'s",
     "Go modules of the patched Ollama build beyond [security_dependencies] are not resolved",
     "model weights, AI clients and MCP packages: no advisory source is queried",
@@ -204,7 +207,7 @@ def running() -> dict:
     """Return the daemon version and each image's container and interpreter."""
     from .checks import services
     from .update import _split
-    out: dict = {"ollama": None, "images": {}, "interpreters": []}
+    out: dict = {"ollama": None, "images": {}, "image_ids": {}, "interpreters": []}
     try:
         out["ollama"] = services.http_json(f"{services.OLLAMA}/api/version").get("version")
     except services.Unreachable:
@@ -213,6 +216,7 @@ def running() -> dict:
         repo = _split(ref)[0]
         try:
             out["images"][repo] = services._running_digest(repo)
+            out["image_ids"][repo] = services.container_image_id(out["images"][repo][0])
         except Exception:   # no docker: nothing is running
             out["images"][repo] = ("", "")
         if repo in IMAGE_INTERPRETERS:
@@ -395,12 +399,20 @@ def check(p: Pin, fetch: Callable[..., tuple[int, Any]] | None = None) -> Result
 
 
 def report(fetch: Callable[..., tuple[int, Any]] | None = None, pin_list: list[Pin] | None = None,
-           live: dict | None = None) -> dict:
-    """Audit the pins and record running interpreters; `live` is running()'s."""
+           live: dict | None = None,
+           layers: Callable[[dict], list[Result]] | None = None) -> dict:
+    """Audit the pins, scan running images' layers, record their interpreters.
+
+    `live` is running()'s; without it nothing is known to run and no image is
+    scanned. `layers` replaces the trivy scan.
+    """
     if pin_list is None:
         state = live = running() if live is None else live
         pin_list = pins(lambda: state)
     results = [check(p, fetch) for p in pin_list]
+    if live is not None:
+        from . import imagescan
+        results += (layers or imagescan.results)(live)
     worst = (YANKED if any(r.result == YANKED for r in results)
              else AFFECTED if any(r.result == AFFECTED for r in results)
              else UNVERIFIED if any(r.result == UNVERIFIED for r in results)

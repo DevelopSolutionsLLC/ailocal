@@ -8,7 +8,7 @@ Run Claude Code, Codex CLI and VS Code Copilot Chat against local models on your
 
 ```bash
 brew install --cask docker-desktop ollama-binary     # open Docker Desktop once afterwards
-brew install pipx ripgrep cosign
+brew install pipx ripgrep trivy cosign                # cosign is recommended, the rest required
 brew install --cask claude-code codex visual-studio-code   # any you want; open VS Code once
 pipx install git+https://github.com/DevelopSolutionsLLC/ailocal.git@v0.15.1
 ailocal install
