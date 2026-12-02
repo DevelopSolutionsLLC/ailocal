@@ -69,16 +69,26 @@ model_reasoning_summary = "none"
 # still routes through LiteLLM instead of silently falling back to api.openai.com.
 openai_base_url = "http://localhost:4000/v1"
 
+# ── Subagents ───────────────────────────────────────────────────────────────
+# Subagent tools are sent with every request (9,714 B, measured 2026-12-02 on
+# 0.171.0), and on slow local prefill each subagent also pays a cold prompt.
+# `agents.enabled` replaces `[features] multi_agent`, which 0.171.0 deprecates
+# and reports as an error on every run. Re-enable per session with
+# `codex-local -c agents.enabled=true` (#62, #157).
+# https://learn.chatgpt.com/docs/config-file/config-reference
+[agents]
+enabled = false
+
 # ── Features ────────────────────────────────────────────────────────────────
-# Subagent tools (9,876 B) and goals (3,213 B) are sent with every request,
-# measured 2026-11-04 on 0.166.0; on slow local prefill each subagent also pays
-# a cold prompt. Re-enable per session with `codex --enable multi_agent` (#62).
+# multi_agent_v2 stays off explicitly: enabled, it sends subagent tools despite
+# `[agents] enabled = false`. Goals (3,213 B, measured 2026-11-04 on 0.166.0)
+# are sent with every request.
 # https://learn.chatgpt.com/docs/config-file/config-basic#feature-flags
 # prevent_idle_sleep holds a system-sleep assertion for each active turn only, so a
 # long local turn is not cut off by idle sleep; display sleep is unaffected. It is
 # experimental and off by default ([REAL] `codex features list`, 0.167.0, 2026-11-07).
 [features]
-multi_agent = false
+multi_agent_v2 = false
 goals = false
 prevent_idle_sleep = true
 
