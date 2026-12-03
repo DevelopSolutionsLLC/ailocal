@@ -9,7 +9,8 @@ TIMEOUT="${AILOCAL_CONTAINER_TEST_TIMEOUT:-180}"
 IMPL="${1:?usage: in-container.sh <impl.py> [NAME=VALUE ...]}"
 shift
 [ -f "$ROOT/$IMPL" ] || { echo "no such implementation: $IMPL" >&2; exit 1; }
-docker ps --format '{{.Names}}' | grep -qx "$CONTAINER" || {
+# Not piped: an early `grep -q` exit SIGPIPEs docker and pipefail fails it.
+grep -qx "$CONTAINER" <<<"$(docker ps --format '{{.Names}}')" || {
   echo "$CONTAINER is not running; start the stack first." >&2; exit 1; }
 
 # Per-run dir keeps suites apart; streaming (not docker cp) keeps ownership.
