@@ -2,6 +2,12 @@
 
 Release policy and the meaning of each bump: [docs/maintenance.md](docs/maintenance.md#releasing).
 
+## v0.16.1 (unreleased)
+
+### Fixed
+
+- Web search no longer queries Bing (#166). Through SearXNG 2026.12.1, Bing searched only a query's first word: "rust borrow checker lifetime elision rules" returned the Rust video game and its Steam page. [REAL] 2026-12-03, eight queries scored with research search's `on_topic` rule: Bing returned 6 on-topic results of 80, the same with SearXNG's default language, `en`, `en-US` or the query quoted, and 0 of 60 with `en-GB`. Mojeek returned 75 of 80 and mwmbl 98 of 299. Bing is removed from SearXNG's engines and from research search's `web` preset, so LiteLLM's web search and the `web` preset run on Mojeek and mwmbl, and neither spends a request on Bing. `site:` searches were already sent to Mojeek, then DuckDuckGo (#152).
+
 ## v0.16.0 (2026-12-03, minor) — one primary chat role
 
 ### Changed
