@@ -432,19 +432,27 @@ class Research:
                 if not url or not host or not allowed(host, scope):
                     continue
                 key = identity(url)
+                title, snippet = plain(str(item.get('title', '')))[:300], plain(str(item.get('content', '')))[:1200]
+                topical = on_topic(terms, title, snippet, host, urlsplit(url).path)
                 if key in records:
-                    # Same page from several providers keeps every attribution.
-                    records[key]['engines'] = sorted(set(records[key]['engines']) | set(matched))
+                    # Same page from several providers keeps every attribution;
+                    # an on-topic snippet replaces an off-topic one (#167).
+                    old = records[key]
+                    old['engines'] = sorted(set(old['engines']) | set(matched))
+                    if topical and not old['on_topic']:
+                        old.update(title=title, snippet=snippet, on_topic=True)
                     continue
-                record = {'title': plain(str(item.get('title', '')))[:300], 'url': url,
-                          'snippet': plain(str(item.get('content', '')))[:1200], 'engines': matched,
-                          'evidence': 'search_snippet', 'read': 'not_read', '_order': (rank, index)}
-                record['on_topic'] = on_topic(terms, record['title'], record['snippet'], host, urlsplit(url).path)
+                record = {'title': title, 'url': url, 'snippet': snippet, 'engines': matched,
+                          'evidence': 'search_snippet', 'read': 'not_read', '_order': (rank, index),
+                          'on_topic': topical}
                 if item.get('forum'):
                     record['forum'] = plain(str(item['forum']))[:100]
                 if any(allowed(host, [s]) for s in LOGIN_WALLED):
                     record['read'] = 'login_walled'
                 records[key] = record
+
+        def room() -> int:
+            return MAX_SEARX_REQUESTS - sum(a['engines'] != ['brave'] for a in attempts)
 
         def covered(site: str | None = None) -> int:
             return sum(r['on_topic'] and (not site or allowed(urlsplit(r['url']).hostname, [site]))
@@ -498,7 +506,8 @@ class Research:
         early = use_brave is True and self.brave.configured
         if use_brave is True and not early:
             fallbacks.append({'from': 'brave', 'to': 'keyless', 'reason': 'BRAVE_NOT_CONFIGURED'})
-            if not stage_one:
+            # A site-only preset never widens to the whole web (#167).
+            if not stage_one and not required:
                 stage_one = self.plan(query, sites, 'web', names)
         if not stage_one and not early:
             raise ResearchError('NO_ENGINES_AVAILABLE: configure engines for the requested preset')
@@ -509,23 +518,26 @@ class Research:
         # Stage two, at most once: reformulate empty AND-only APIs, fill gaps.
         retry = [(e, keywords(q)) for (e, q, site, form), n in zip(stage_one, counts)
                  if n == 0 and site is None and e[0] not in ('mojeek', 'bing', 'mwmbl') and keywords(q) not in ('', q)]
+        retry = retry[:max(0, room())]
         if retry:
             await asyncio.gather(*(run(e, k, None, 'keywords') for e, k in retry))
             fallbacks.append({'from': 'full query', 'to': 'keywords', 'reason': 'AND-only search API returned nothing',
                               'engines': [e[0] for e, _ in retry]})
         # Communities beside a native API are optional: no fallback traffic.
         asked = {a['site']: a for a in attempts if a['engines'] == [SITE_ENGINE] and a['site'] in required}
-        room = MAX_SEARX_REQUESTS - sum(a['engines'] != ['brave'] for a in attempts)
-        weak = [s for s in asked if not covered(s)][:max(0, min(MAX_SITE_FALLBACKS, room))]
+        weak = [s for s in asked if not covered(s)][:max(0, min(MAX_SITE_FALLBACKS, room()))]
         if weak and SITE_FALLBACK not in names:
             warnings.append(f'ENGINE_UNAVAILABLE: {SITE_FALLBACK}')
         elif weak:
             def why(entry: Mapping[str, Any]) -> str:
                 status = entry['status'] if entry['status'] != 'ok' else 'no on-topic result'
                 return f"{SITE_ENGINE}: {entry.get('failed', {}).get(SITE_ENGINE, status)}"
+            first = len(attempts)
             await asyncio.gather(*(run([SITE_FALLBACK], query, s, 'site', why(asked[s])) for s in weak))
-            fallbacks.append({'from': SITE_ENGINE, 'to': SITE_FALLBACK, 'sites': weak,
-                              'reason': 'site engine returned no on-topic result'})
+            # Like Brave's, recorded only when the fallback answered (#167).
+            if any(a.get('answered') for a in attempts[first:]):
+                fallbacks.append({'from': SITE_ENGINE, 'to': SITE_FALLBACK, 'sites': weak,
+                                  'reason': 'site engine returned no on-topic result'})
         empty = [s for s in required if not covered(s)]
         thin = covered() < THIN_SOURCES or bool(empty)
         if thin and use_brave is None and self.brave.configured:
