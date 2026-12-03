@@ -31,10 +31,15 @@ class Backend:
     """Serve SearXNG (/config, /search), Brave (/brave) and the model.
 
     Query markers: `many` returns six results, `loose` matches one term
-    like Bing (#152), `refused`/`silent` fail Mojeek, `engines-down` all.
+    like Bing (#152), `refused`/`silent` fail Mojeek, `engines-down` all;
+    `stale` gives every engine one page, off-topic from Mojeek, and
+    `captcha` makes DuckDuckGo refuse and `void` empties every engine (#167).
     """
+    ENGINES = ('mojeek', 'duckduckgo', 'bing', 'mwmbl', 'github', 'stackoverflow', 'hackernews', 'meta.discourse',
+               'openalex', 'arxiv')
+
     def __init__(self):
-        self.brave, self.prompt = [], None
+        self.brave, self.prompt, self.engines = [], None, self.ENGINES
         self.answer = 'Supported by the supplied evidence [S1].'
 
     async def handle(self, reader, writer):
@@ -47,8 +52,7 @@ class Backend:
             q = args.get('q', [''])[0]
             domain = q.split('site:')[-1] if 'site:' in q else 'docs.example.org'
             if path == '/config':
-                data = {'engines': [{'name': e} for e in ('mojeek', 'duckduckgo', 'bing', 'mwmbl', 'github', 'stackoverflow',
-                                                          'hackernews', 'meta.discourse', 'openalex', 'arxiv')]}
+                data = {'engines': [{'name': e} for e in self.engines]}
             elif path.startswith('/brave?'):
                 self.brave.append(headers)
                 data = {'web': {'results': [{'url': f'https://{domain}/brave/page', 'title': 't',
@@ -63,6 +67,13 @@ class Backend:
                     data = {'results': [], 'unresponsive_engines': [['mojeek', 'Suspended: access denied']]}
                 elif engine == 'mojeek' and 'silent' in q:
                     data = {'results': []}
+                if 'stale' in q:
+                    data = {'results': [{'url': f'https://{domain}/shared/page', 'title': 's', 'engines': [engine],
+                                         'content': 'unrelated' if engine == 'mojeek' else q}]}
+                if 'void' in q:
+                    data = {'results': []}
+                if engine == 'duckduckgo' and 'captcha' in q:
+                    data = {'results': [], 'unresponsive_engines': [['duckduckgo', 'CAPTCHA']]}
                 if 'engines-down' in q:
                     data = {'results': [], 'unresponsive_engines': [[e, 'HTTP error'] for e in
                                                                     args['engines'][0].split(',')]}
@@ -130,7 +141,14 @@ class Search(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(([s['engines'] for s in loose['sources'] if s['on_topic']], len(self.backend.brave),
                           loose['fallbacks'], 'brave' in json.dumps(enough['attempts'])),
                          ([['brave']], 2, [{'from': 'keyless', 'to': 'brave', 'reason': 'thin keyless coverage'}], False))
-        # A site-only preset keeps its scope when Brave fills in.
+        self.assertEqual(loose['sources'][0]['engines'], ['brave'])   # on-topic first
+        # A site-only preset keeps its scope whenever Brave runs.
+        early = await self.r.search('ownership types', preset='wikipedia', use_brave=True)
+        self.assertEqual([a['site'] for a in early['attempts'] if a['engines'] == ['brave']], [WIKI])
+        # #167: a keyword retry never exceeds the SearXNG request cap.
+        with patch.object(R, 'MAX_SEARX_REQUESTS', 1):
+            capped = await self.r.search('void structured concurrency groups', preset='code', use_brave=True)
+        self.assertEqual(sum(a['engines'] != ['brave'] for a in capped['attempts']), 1)
         wb = await self.r.search('engines-down ownership', preset='wikipedia')
         self.assertEqual(([(a['engines'], a['site']) for a in wb['attempts']],
                           {urlsplit(s['url']).hostname for s in wb['sources']}),
@@ -153,6 +171,19 @@ class Search(unittest.IsolatedAsyncioTestCase):
         forums = await self.r.search('silent task groups', preset='forums', use_brave=False)
         self.assertEqual((scoped['unresponsive_engines'], [a['engines'] for a in forums['attempts']].count(['duckduckgo'])),
                          ([], 0))
+        # #167: an on-topic snippet of a page Mojeek also returned counts; the
+        # fallback trigger is no on-topic result, not no result; a refused
+        # fallback is not recorded as taken; at most two sites fall back.
+        stale = await self.r.search('stale task groups', DOCS, use_brave=False)
+        captcha = await self.r.search('stale captcha task groups', DOCS, use_brave=False)
+        capped = await self.r.search('refused task groups', ['a.example.org', 'b.example.org', 'c.example.org'],
+                                     use_brave=False)
+        self.assertEqual(([(s['engines'], s['on_topic'], s['snippet']) for s in stale['sources']],
+                          [a['engines'] for a in stale['attempts']], stale['fallbacks'][0]['to'],
+                          captcha['fallbacks'], captcha['coverage']['on_topic'],
+                          [a['engines'] for a in capped['attempts']].count(['duckduckgo'])),
+                         ([(['duckduckgo', 'mojeek'], True, 'stale task groups site:docs.example.org')],
+                          [['mojeek'], ['duckduckgo']], 'duckduckgo', [], 0, 2))
         keyed = Path(self.tmp) / 'keyed.sqlite3'
         with self.assertRaises(T.ResearchError) as error:   # nothing listens on port 9
             await B.Brave(BRAVE_KEY, B.Ledger(keyed, 1000), 'http://127.0.0.1:9').search('query')
@@ -176,6 +207,11 @@ class Search(unittest.IsolatedAsyncioTestCase):
             await keyless.search('engines-down outage')
         # A thin keyless result carries the sign-up URL in the relayed summary.
         self.assertIn('/register', (await keyless.search('thin keyless result'))['brave']['summary'])
+        # #167: without Mojeek or a key, the wikipedia preset never widens.
+        self.backend.engines = tuple(e for e in Backend.ENGINES if e != 'mojeek')
+        with self.assertRaisesRegex(T.ResearchError, '^NO_ENGINES_AVAILABLE'):
+            await keyless.search('ownership types', preset='wikipedia', use_brave=True)
+        self.backend.engines = Backend.ENGINES
         keyless.cache.db and keyless.cache.db.close()
 
     async def test_transport_never_connects_to_a_private_address(self):
