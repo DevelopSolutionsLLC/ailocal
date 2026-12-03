@@ -30,12 +30,12 @@ BRAVE_KEY = 'fixture-brave-key'
 class Backend:
     """Serve SearXNG (/config, /search), Brave (/brave) and the model.
 
-    Query markers: `many` returns six results, `loose` matches one term
-    like Bing (#152), `refused`/`silent` fail Mojeek, `engines-down` all;
+    Query markers: `many` returns six results, `loose` matches one term,
+    as Bing did (#152), `refused`/`silent` fail Mojeek, `engines-down` all;
     `stale` gives every engine one page, off-topic from Mojeek, and
     `captcha` makes DuckDuckGo refuse and `void` empties every engine (#167).
     """
-    ENGINES = ('mojeek', 'duckduckgo', 'bing', 'mwmbl', 'github', 'stackoverflow', 'hackernews', 'meta.discourse',
+    ENGINES = ('mojeek', 'duckduckgo', 'mwmbl', 'github', 'stackoverflow', 'hackernews', 'meta.discourse',
                'openalex', 'arxiv')
 
     def __init__(self):
@@ -193,7 +193,7 @@ class Search(unittest.IsolatedAsyncioTestCase):
         # No provider answered: the error names each one, not the query.
         down = R.Research(R.Config(self.url, self.url + '/v1', 'fixture-model', 'fixture-secret', Path(self.tmp),
                                    True, brave_key=BRAVE_KEY, brave_url='http://127.0.0.1:9'))
-        with self.assertRaisesRegex(T.ResearchError, r'^ENGINES_FAILED: .*mojeek: HTTP error.*bing: HTTP error.*mwmbl: HTTP error.*brave: '):
+        with self.assertRaisesRegex(T.ResearchError, r'^ENGINES_FAILED: .*mojeek: HTTP error.*mwmbl: HTTP error.*brave: '):
             await down.search('engines-down outage')
         with self.assertRaises(T.ResearchError) as error:
             await down.search('engines-down outage', use_brave=False)

@@ -21,14 +21,14 @@ from transport import SECRET_PARAMETERS, ResearchError, allowed, hostname, reque
 
 # Bounded plans: `native` = host-bound API, `broad` = web syntax, `communities`
 # = site narrowing through the site engines; HN search is AND-only.
-# Honours site:. Bing ignores it and matches one query term (#152).
+# Honours site: (#152).
 SITE_ENGINE = 'mojeek'
 # Honours site: but answers a CAPTCHA within a few queries, so it is asked
 # only for a site SITE_ENGINE returned nothing on-topic for (#152).
 SITE_FALLBACK = 'duckduckgo'
 MAX_SITE_FALLBACKS = 2
 PRESETS = {
-    'web': {'native': [], 'broad': ['mojeek', 'bing', 'mwmbl'], 'communities': []},
+    'web': {'native': [], 'broad': ['mojeek', 'mwmbl'], 'communities': []},
     'forums': {'native': ['hackernews'], 'broad': [],
                'communities': ['reddit.com', 'news.ycombinator.com', 'stackexchange.com', 'lobste.rs']},
     'code': {'native': ['github', 'github code', 'stackoverflow'], 'broad': [], 'communities': []},
@@ -517,7 +517,7 @@ class Research:
 
         # Stage two, at most once: reformulate empty AND-only APIs, fill gaps.
         retry = [(e, keywords(q)) for (e, q, site, form), n in zip(stage_one, counts)
-                 if n == 0 and site is None and e[0] not in ('mojeek', 'bing', 'mwmbl') and keywords(q) not in ('', q)]
+                 if n == 0 and site is None and e[0] not in ('mojeek', 'mwmbl') and keywords(q) not in ('', q)]
         retry = retry[:max(0, room())]
         if retry:
             await asyncio.gather(*(run(e, k, None, 'keywords') for e, k in retry))
