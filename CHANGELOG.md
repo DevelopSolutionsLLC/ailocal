@@ -2,7 +2,7 @@
 
 Release policy and the meaning of each bump: [docs/maintenance.md](docs/maintenance.md#releasing).
 
-## v0.16.0 (unreleased, minor) — one primary chat role
+## v0.16.0 (2026-12-03, minor) — one primary chat role
 
 ### Changed
 
