@@ -85,7 +85,8 @@ engines:
   - name: google cse
     disabled: true
 
-  # Second general-web source, so one provider's 429 does not mean zero results.
+  # Off in general: it answers a CAPTCHA within a few queries. The research
+  # tool names it only as the site: fallback after Mojeek (#152).
   - name: duckduckgo
     shortcut: ddg
     disabled: true
