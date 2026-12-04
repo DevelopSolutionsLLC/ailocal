@@ -30,16 +30,16 @@ outgoing:
 #
 # General web is the default for LiteLLM searches. Developer registries and
 # research sources belong to their own categories and remain reachable by bang.
-# Mojeek and mwmbl are keyless. Brave is deliberately NOT a SearXNG engine: the
-# braveapi engine discards Brave's quota headers, so every Brave request goes
-# through the research MCP's budget ledger instead (docs/decisions.md, 014).
+# Keenable, Mojeek and mwmbl are keyless. Brave is deliberately NOT a SearXNG
+# engine: the braveapi engine discards Brave's quota headers, so every Brave
+# request goes through the research MCP's budget ledger instead
+# (docs/decisions.md, 014).
 #
 # Weights bias results toward documentation and standards over forum chatter.
 use_default_settings:
   engines:
     keep_only:
       - google cse
-      - duckduckgo
       - github
       - stackoverflow
       - askubuntu
@@ -53,6 +53,7 @@ use_default_settings:
       - arxiv
       - crossref
       # Keyless general web; each declares require_api_key: False upstream.
+      - keenable
       - mojeek
       - mwmbl
       - wiby
@@ -82,12 +83,6 @@ engines:
   # Disabled by default: scraping becomes unreliable under sustained volume and
   # fails with CAPTCHAs, not errors. Enable one deliberately if keyless web is thin.
   - name: google cse
-    disabled: true
-
-  # Off in general: it answers a CAPTCHA within a few queries. The research
-  # tool names it only as the site: fallback after Mojeek (#152).
-  - name: duckduckgo
-    shortcut: ddg
     disabled: true
 
   # API-backed, no CAPTCHA, directly useful for coding queries.
@@ -152,13 +147,23 @@ engines:
   # The `general` category is what LiteLLM's web search queries -- it sends no
   # categories. Before issue #8 the registries above were ALSO general, so a
   # question like "how long to boil an egg" came back as npm packages. Now
-  # general is two keyless engines, so one provider's outage does not mean
+  # general is three keyless engines, so one provider's outage does not mean
   # zero web results and no general search spends a metered allowance. #140:
   # yep's endpoint was retired; mwmbl is a non-profit index with its own API.
   # #148: yahoo answered 500 from 2026-11-16 on 2026.10.17. Upstream ships
   # mojeek inactive for a proof-of-work CAPTCHA, none seen in 7 queries; it
   # honours site:. #166: bing searched only a query's first word (6 of 80
   # results on-topic in 2026.12.1, whatever the language or quoting).
+  # #177: keenable is an official keyless API (docs.keenable.ai), limited
+  # per IP address (1000 requests a window on 2026-12-04), and honours
+  # site:; upstream ships it inactive. Mojeek limits requests per IP and
+  # answers 403 to a burst; duckduckgo, the old site: fallback, a CAPTCHA.
+  - name: keenable
+    shortcut: keen
+    categories: [general]
+    timeout: 6.0
+    inactive: false
+    disabled: false
   - name: mojeek
     shortcut: mjk
     categories: [general]

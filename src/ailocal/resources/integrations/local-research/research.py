@@ -21,14 +21,14 @@ from transport import SECRET_PARAMETERS, ResearchError, allowed, hostname, reque
 
 # Bounded plans: `native` = host-bound API, `broad` = web syntax, `communities`
 # = site narrowing through the site engines; HN search is AND-only.
-# Honours site: (#152).
-SITE_ENGINE = 'mojeek'
-# Honours site: but answers a CAPTCHA within a few queries, so it is asked
-# only for a site SITE_ENGINE returned nothing on-topic for (#152).
-SITE_FALLBACK = 'duckduckgo'
+# An official keyless API that honours site: (#177).
+SITE_ENGINE = 'keenable'
+# Honours site: but refuses this host after a few queries a minute (403), so
+# it is asked only for a site SITE_ENGINE returned nothing on-topic for.
+SITE_FALLBACK = 'mojeek'
 MAX_SITE_FALLBACKS = 2
 PRESETS = {
-    'web': {'native': [], 'broad': ['mojeek', 'mwmbl'], 'communities': []},
+    'web': {'native': [], 'broad': ['keenable', 'mojeek', 'mwmbl'], 'communities': []},
     'forums': {'native': ['hackernews'], 'broad': [],
                'communities': ['reddit.com', 'news.ycombinator.com', 'stackexchange.com', 'lobste.rs']},
     'code': {'native': ['github', 'github code', 'stackoverflow'], 'broad': [], 'communities': []},
@@ -73,7 +73,7 @@ SEARCH_DESCRIPTION = (
     'when its token is configured), research (academic papers only), wikipedia (English Wikipedia '
     'articles; other languages through sites, for example ["de.wikipedia.org"]).\n'
     '- sites: DNS hostnames to restrict results to, for example ["docs.python.org"]; scope is enforced '
-    'on every returned URL. Site searches run on Mojeek, then DuckDuckGo for a site Mojeek returned '
+    'on every returned URL. Site searches run on Keenable, then Mojeek for a site Keenable returned '
     'nothing on-topic for.\n'
     '- use_brave: Brave Search is a metered provider. Omit it to let the server add Brave, within the '
     'operator\'s budget, only when keyless coverage is thin; true includes Brave from the first request; '
@@ -518,7 +518,7 @@ class Research:
 
         # Stage two, at most once: reformulate empty AND-only APIs, fill gaps.
         retry = [(e, keywords(q)) for (e, q, site, form), n in zip(stage_one, counts)
-                 if n == 0 and site is None and e[0] not in ('mojeek', 'mwmbl') and keywords(q) not in ('', q)]
+                 if n == 0 and site is None and e[0] not in PRESETS['web']['broad'] and keywords(q) not in ('', q)]
         retry = retry[:max(0, room())]
         if retry:
             await asyncio.gather(*(run(e, k, None, 'keywords') for e, k in retry))
