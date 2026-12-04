@@ -2,6 +2,12 @@
 
 Release policy and the meaning of each bump: [docs/maintenance.md](docs/maintenance.md#releasing).
 
+## v0.16.2 (unreleased)
+
+### Added
+
+- `AILOCAL_BRAVE_SESSION_CAP` in `~/.config/ailocal/.env.local` sets how many Brave requests one client session's research server may make (#177). The cap was fixed at 30, so a session whose research subagents had spent 30 refused Brave with `BRAVE_SESSION_CAP` while the billing-period budget had 954 of 1,000 left. The default stays 30; `0` turns Brave off; the value is read when a client session starts its research server. `AILOCAL_BRAVE_BUDGET` and the ledger are unchanged.
+
 ## v0.16.1 (2026-12-03, patch)
 
 ### Fixed

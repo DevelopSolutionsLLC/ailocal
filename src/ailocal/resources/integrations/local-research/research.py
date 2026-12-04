@@ -106,6 +106,7 @@ class Config:
     deadline: float = 120
     brave_key: str = ''
     brave_budget: int = 1000
+    brave_session_cap: int = 30
     brave_url: str = ENDPOINT
 
 
@@ -304,7 +305,7 @@ class Research:
         self.config = config
         self.cache = Cache(config.state)
         self.brave = Brave(config.brave_key, Ledger(config.state / 'brave-ledger.sqlite3', config.brave_budget),
-                           config.brave_url)
+                           config.brave_url, config.brave_session_cap)
         self.calls: dict[str, int] = {}
 
     @staticmethod

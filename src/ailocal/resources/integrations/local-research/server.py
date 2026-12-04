@@ -117,7 +117,8 @@ def main() -> None:
         input_chars=int(os.environ.get('LOCAL_RESEARCH_INPUT_CHARS', '24000')),
         output_tokens=int(os.environ.get('LOCAL_RESEARCH_OUTPUT_TOKENS', '800')),
         brave_key=os.environ.pop('LOCAL_RESEARCH_BRAVE_KEY', ''),
-        brave_budget=int(os.environ.get('LOCAL_RESEARCH_BRAVE_BUDGET', '1000')))
+        brave_budget=int(os.environ.get('LOCAL_RESEARCH_BRAVE_BUDGET', '1000')),
+        brave_session_cap=int(os.environ.get('LOCAL_RESEARCH_BRAVE_SESSION_CAP', '30')))
     configure_logging(config.state)
     log.info('local-research starting (answer=%s)', config.enable_answer)
     try:

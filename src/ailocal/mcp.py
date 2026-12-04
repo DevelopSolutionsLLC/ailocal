@@ -89,22 +89,23 @@ def launch_environment(enable_answer: bool = False) -> dict:
                 'LOCAL_RESEARCH_ENABLE_ANSWER': '1' if enable_answer else '0',
                 'LOCAL_RESEARCH_INPUT_CHARS': str(chars),
                 'LOCAL_RESEARCH_OUTPUT_TOKENS': str(min(800, cfg['max_output'])),
-                # The user's allowance per Brave billing period.
-                'LOCAL_RESEARCH_BRAVE_BUDGET': str(brave_budget()),
+                # The user's Brave allowance per billing period and per session.
+                'LOCAL_RESEARCH_BRAVE_BUDGET': str(brave_allowance('AILOCAL_BRAVE_BUDGET', 1000)),
+                'LOCAL_RESEARCH_BRAVE_SESSION_CAP': str(brave_allowance('AILOCAL_BRAVE_SESSION_CAP', 30)),
                 'LOCAL_RESEARCH_BRAVE_KEY': runtime.env_value('BRAVE_API')})
     return env
 
 
-def brave_budget() -> int:
-    """AILOCAL_BRAVE_BUDGET from the user's .env.local; 0 disables Brave."""
-    value = runtime.env_value('AILOCAL_BRAVE_BUDGET') or '1000'
+def brave_allowance(name: str, default: int) -> int:
+    """Return a Brave request count from .env.local; 0 disables Brave."""
+    value = runtime.env_value(name) or str(default)
     try:
-        budget = int(value)
+        allowance = int(value)
     except ValueError:
-        raise RuntimeError('AILOCAL_BRAVE_BUDGET must be a whole number of requests') from None
-    if not 0 <= budget <= 100000:
-        raise RuntimeError('AILOCAL_BRAVE_BUDGET must be between 0 and 100000')
-    return budget
+        raise RuntimeError(f'{name} must be a whole number of requests') from None
+    if not 0 <= allowance <= 100000:
+        raise RuntimeError(f'{name} must be between 0 and 100000')
+    return allowance
 
 
 def _exec_server(name: str, env: dict) -> int:

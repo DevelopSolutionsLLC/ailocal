@@ -262,6 +262,19 @@ class BraveLedger(unittest.TestCase):
             with patch.object(B, 'ESTABLISHING_WAIT', 0.3), \
                     self.assertRaisesRegex(T.ResearchError, 'BRAVE_QUOTA_ESTABLISHING'):
                 asyncio.run(B.Brave(BRAVE_KEY, B.Ledger(lost, 1000)).search('query'))
+            # #177: AILOCAL_BRAVE_SESSION_CAP sets the per-session cap.
+            for value in ('-1', 'many'):
+                with patch.object(launcher.runtime, 'env_value', {'AILOCAL_BRAVE_SESSION_CAP': value}.get), \
+                        self.assertRaisesRegex(RuntimeError, 'AILOCAL_BRAVE_SESSION_CAP must be'):
+                    launcher.brave_allowance('AILOCAL_BRAVE_SESSION_CAP', 30)
+            with patch.object(launcher.runtime, 'env_value', {'AILOCAL_BRAVE_SESSION_CAP': '1'}.get):
+                cap = launcher.brave_allowance('AILOCAL_BRAVE_SESSION_CAP', 30)
+            capped = R.Research(R.Config('', '', '', '', path.parent / 'capped', brave_key=BRAVE_KEY,
+                                         brave_session_cap=cap))
+            asyncio.run(capped.brave.search('query'))
+            with self.assertRaisesRegex(T.ResearchError, 'BRAVE_SESSION_CAP'):
+                asyncio.run(capped.brave.search('query'))
+            capped.cache.db and capped.cache.db.close()
 
 
 class Provisioning(unittest.TestCase):
