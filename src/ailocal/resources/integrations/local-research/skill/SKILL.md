@@ -25,7 +25,7 @@ Search with the tool named exactly `mcp__research__search`. It is loaded at sess
 ## Refine until the sources answer
 
 1. Query with distinctive terms rather than a full sentence.
-2. Read `coverage`, `attempts` and `fallbacks` in the response. Only sources with `on_topic: true` count toward `coverage.on_topic` and `coverage.thin`; the rest are listed last and are leads at most. A site search runs on Mojeek, then DuckDuckGo for a site Mojeek left without an on-topic result, then Brave; `attempts[].reason` says why a fallback ran.
+2. Read `coverage`, `attempts` and `fallbacks` in the response. Only sources with `on_topic: true` count toward `coverage.on_topic` and `coverage.thin`; the rest are listed last and are leads at most. A site search runs on Keenable, then Mojeek for a site Keenable left without an on-topic result, then Brave; `attempts[].reason` says why a fallback ran.
 3. When coverage is thin or off-topic, tighten the terms, scope `sites` to the communities or documentation hosts that matter (for example `security.stackexchange.com`), or change preset.
 4. Stop when the sources answer the question or refinement stops adding coverage.
 

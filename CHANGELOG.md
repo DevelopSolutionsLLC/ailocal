@@ -2,6 +2,16 @@
 
 Release policy and the meaning of each bump: [docs/maintenance.md](docs/maintenance.md#releasing).
 
+## v0.16.2 (unreleased)
+
+### Added
+
+- `AILOCAL_BRAVE_SESSION_CAP` in `~/.config/ailocal/.env.local` sets how many Brave requests one client session's research server may make (#177). The cap was fixed at 30, so a session whose research subagents had spent 30 refused Brave with `BRAVE_SESSION_CAP` while the billing-period budget had 954 of 1,000 left. The default stays 30; `0` turns Brave off; the value is read when a client session starts its research server. `AILOCAL_BRAVE_BUDGET` and the ledger are unchanged.
+
+### Changed
+
+- Research search sends `site:` searches to Keenable, then to Mojeek for a site Keenable returned nothing on-topic for, and LiteLLM's web search and the research `web` preset add Keenable to Mojeek and mwmbl (#177). On 2026-12-04 Mojeek answered `HTTP error 403 (suspended_time=180)` 27 times between 06:10 and 18:34 UTC: it limits requests per IP address, and each 403 suspended it for 180 s, so every site-scoped search in that window failed. DuckDuckGo, the old fallback, answered a burst with a CAPTCHA. Keenable is an official keyless API (1,000 requests per window per IP address, from its `X-RateLimit-*` headers) that honours `site:`. [REAL] 2026-12-04, through SearXNG 2026.12.1-21ec6283b's search pipeline: eight technical queries returned 80 of 80 results on topic by `on_topic`, and four `site:` queries returned 40 of 40 inside the site. DuckDuckGo is removed from SearXNG's engines. Keenable receives each query; [its terms](https://keenable.ai/terms) allow it to use de-identified usage data to train its models.
+
 ## v0.16.1 (2026-12-03, patch)
 
 ### Fixed

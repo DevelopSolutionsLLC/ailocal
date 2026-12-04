@@ -31,11 +31,11 @@ class Backend:
     """Serve SearXNG (/config, /search), Brave (/brave) and the model.
 
     Query markers: `many` returns six results, `loose` matches one term,
-    as Bing did (#152), `refused`/`silent` fail Mojeek, `engines-down` all;
-    `stale` gives every engine one page, off-topic from Mojeek, and
-    `captcha` makes DuckDuckGo refuse and `void` empties every engine (#167).
+    as Bing did (#152), `refused`/`silent` fail Keenable, `engines-down` all;
+    `stale` gives every engine one page, off-topic from Keenable, and
+    `captcha` makes Mojeek refuse and `void` empties every engine (#167).
     """
-    ENGINES = ('mojeek', 'duckduckgo', 'mwmbl', 'github', 'stackoverflow', 'hackernews', 'meta.discourse',
+    ENGINES = ('keenable', 'mojeek', 'mwmbl', 'github', 'stackoverflow', 'hackernews', 'meta.discourse',
                'openalex', 'arxiv')
 
     def __init__(self):
@@ -63,17 +63,17 @@ class Backend:
                 text = q.split()[0] if 'loose' in q else q
                 data = {'results': [{'url': f'https://{domain}/{engine}/page{i}', 'title': 's', 'content': text,
                                      'engines': [engine]} for i in range(6 if 'many' in q else 1)]}
-                if engine == 'mojeek' and 'refused' in q:
-                    data = {'results': [], 'unresponsive_engines': [['mojeek', 'Suspended: access denied']]}
-                elif engine == 'mojeek' and 'silent' in q:
+                if engine == 'keenable' and 'refused' in q:
+                    data = {'results': [], 'unresponsive_engines': [['keenable', 'Suspended: access denied']]}
+                elif engine == 'keenable' and 'silent' in q:
                     data = {'results': []}
                 if 'stale' in q:
                     data = {'results': [{'url': f'https://{domain}/shared/page', 'title': 's', 'engines': [engine],
-                                         'content': 'unrelated' if engine == 'mojeek' else q}]}
+                                         'content': 'unrelated' if engine == 'keenable' else q}]}
                 if 'void' in q:
                     data = {'results': []}
-                if engine == 'duckduckgo' and 'captcha' in q:
-                    data = {'results': [], 'unresponsive_engines': [['duckduckgo', 'CAPTCHA']]}
+                if engine == 'mojeek' and 'captcha' in q:
+                    data = {'results': [], 'unresponsive_engines': [['mojeek', 'Suspended: access denied']]}
                 if 'engines-down' in q:
                     data = {'results': [], 'unresponsive_engines': [[e, 'HTTP error'] for e in
                                                                     args['engines'][0].split(',')]}
@@ -126,10 +126,10 @@ class Search(unittest.IsolatedAsyncioTestCase):
                     await self.r.answer(f'q{i}', DOCS)
 
     async def test_a_search_keeps_its_scope_and_a_failure_names_each_cause_never_the_key(self):
-        # The wikipedia preset narrows Mojeek to English Wikipedia (#163).
+        # The wikipedia preset narrows the site engine to en.wikipedia (#163).
         wiki = await self.r.search('ownership types', preset='wikipedia', use_brave=False)
         self.assertEqual({urlsplit(s['url']).hostname for s in wiki['sources']}, {'en.wikipedia.org'})
-        self.assertEqual([(a['engines'], a['site']) for a in wiki['attempts']], [(['mojeek'], 'en.wikipedia.org')])
+        self.assertEqual([(a['engines'], a['site']) for a in wiki['attempts']], [(['keenable'], 'en.wikipedia.org')])
         result = await self.r.search('task groups', DOCS)
         self.assertEqual([h.get('X-Subscription-Token') for h in self.backend.brave], [BRAVE_KEY])
         self.assertNotIn(BRAVE_KEY, json.dumps(result))
@@ -152,7 +152,7 @@ class Search(unittest.IsolatedAsyncioTestCase):
         wb = await self.r.search('engines-down ownership', preset='wikipedia')
         self.assertEqual(([(a['engines'], a['site']) for a in wb['attempts']],
                           {urlsplit(s['url']).hostname for s in wb['sources']}),
-                         ([(['mojeek'], WIKI), (['duckduckgo'], WIKI), (['brave'], WIKI)], {WIKI}))
+                         ([(['keenable'], WIKI), (['mojeek'], WIKI), (['brave'], WIKI)], {WIKI}))
         # Measured 2026-12-02: a first-term page, and the page a host names.
         searxng = R.query_terms('searxng mojeek engine suspended access denied')
         self.assertEqual((R.query_terms('What are the asyncio tasks?'), R.query_terms('what is it'),
@@ -161,17 +161,18 @@ class Search(unittest.IsolatedAsyncioTestCase):
                           R.on_topic(['rust', 'ownership'], 'Ownership', '', 'doc.rust-lang.org', '/book/ownership.html'),
                           R.on_topic(['kqueue'], 'kqueue(2) manual'), R.on_topic(searxng, 'Access Denied', 'test engineer')),
                          (['asyncio', 'task'], ['what', 'is', 'it'], False, False, True, True, False))
-        # #152: DuckDuckGo answers for a site Mojeek refused or left empty.
-        for marker, reason in (('refused', 'mojeek: Suspended: access denied'), ('silent', 'mojeek: no on-topic result')):
+        # #152, #177: Mojeek answers for a site Keenable refused or left empty.
+        for marker, reason in (('refused', 'keenable: Suspended: access denied'),
+                               ('silent', 'keenable: no on-topic result')):
             scoped = await self.r.search(f'{marker} task groups', DOCS, use_brave=False)
             self.assertEqual([(a['engines'], a['site'], a.get('reason')) for a in scoped['attempts']],
-                             [(['mojeek'], DOCS[0], None), (['duckduckgo'], DOCS[0], reason)])
+                             [(['keenable'], DOCS[0], None), (['mojeek'], DOCS[0], reason)])
             self.assertEqual(([s['engines'] for s in scoped['sources']], scoped['fallbacks'][0]['to'],
-                              scoped['fallbacks'][0]['sites']), ([['duckduckgo']], 'duckduckgo', DOCS))
+                              scoped['fallbacks'][0]['sites']), ([['mojeek']], 'mojeek', DOCS))
         forums = await self.r.search('silent task groups', preset='forums', use_brave=False)
-        self.assertEqual((scoped['unresponsive_engines'], [a['engines'] for a in forums['attempts']].count(['duckduckgo'])),
+        self.assertEqual((scoped['unresponsive_engines'], [a['engines'] for a in forums['attempts']].count(['mojeek'])),
                          ([], 0))
-        # #167: an on-topic snippet of a page Mojeek also returned counts; the
+        # #167: an on-topic snippet of a page Keenable also returned counts; the
         # fallback trigger is no on-topic result, not no result; a refused
         # fallback is not recorded as taken; at most two sites fall back.
         stale = await self.r.search('stale task groups', DOCS, use_brave=False)
@@ -181,9 +182,9 @@ class Search(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(([(s['engines'], s['on_topic'], s['snippet']) for s in stale['sources']],
                           [a['engines'] for a in stale['attempts']], stale['fallbacks'][0]['to'],
                           captcha['fallbacks'], captcha['coverage']['on_topic'],
-                          [a['engines'] for a in capped['attempts']].count(['duckduckgo'])),
-                         ([(['duckduckgo', 'mojeek'], True, 'stale task groups site:docs.example.org')],
-                          [['mojeek'], ['duckduckgo']], 'duckduckgo', [], 0, 2))
+                          [a['engines'] for a in capped['attempts']].count(['mojeek'])),
+                         ([(['keenable', 'mojeek'], True, 'stale task groups site:docs.example.org')],
+                          [['keenable'], ['mojeek']], 'mojeek', [], 0, 2))
         keyed = Path(self.tmp) / 'keyed.sqlite3'
         with self.assertRaises(T.ResearchError) as error:   # nothing listens on port 9
             await B.Brave(BRAVE_KEY, B.Ledger(keyed, 1000), 'http://127.0.0.1:9').search('query')
@@ -193,13 +194,13 @@ class Search(unittest.IsolatedAsyncioTestCase):
         # No provider answered: the error names each one, not the query.
         down = R.Research(R.Config(self.url, self.url + '/v1', 'fixture-model', 'fixture-secret', Path(self.tmp),
                                    True, brave_key=BRAVE_KEY, brave_url='http://127.0.0.1:9'))
-        with self.assertRaisesRegex(T.ResearchError, r'^ENGINES_FAILED: .*mojeek: HTTP error.*mwmbl: HTTP error.*brave: '):
+        with self.assertRaisesRegex(T.ResearchError, r'^ENGINES_FAILED: .*keenable: HTTP error.*mojeek: HTTP error.*mwmbl: HTTP error.*brave: '):
             await down.search('engines-down outage')
         with self.assertRaises(T.ResearchError) as error:
             await down.search('engines-down outage', use_brave=False)
         self.assertNotIn(BRAVE_KEY, str(error.exception))
         self.assertIn('brave: not requested', str(error.exception))
-        with self.assertRaisesRegex(T.ResearchError, 'ENGINES_FAILED: .*mojeek: HTTP error; duckduckgo: HTTP error'):
+        with self.assertRaisesRegex(T.ResearchError, 'ENGINES_FAILED: .*keenable: HTTP error; mojeek: HTTP error'):
             await down.search('engines-down outage', DOCS, use_brave=False)
         down.cache.db and down.cache.db.close()
         keyless = R.Research(R.Config(self.url, self.url + '/v1', 'fixture-model', 'fixture-secret', Path(self.tmp), True))
@@ -207,8 +208,8 @@ class Search(unittest.IsolatedAsyncioTestCase):
             await keyless.search('engines-down outage')
         # A thin keyless result carries the sign-up URL in the relayed summary.
         self.assertIn('/register', (await keyless.search('thin keyless result'))['brave']['summary'])
-        # #167: without Mojeek or a key, the wikipedia preset never widens.
-        self.backend.engines = tuple(e for e in Backend.ENGINES if e != 'mojeek')
+        # #167: without its site engine or a key, wikipedia never widens.
+        self.backend.engines = tuple(e for e in Backend.ENGINES if e != R.SITE_ENGINE)
         with self.assertRaisesRegex(T.ResearchError, '^NO_ENGINES_AVAILABLE'):
             await keyless.search('ownership types', preset='wikipedia', use_brave=True)
         self.backend.engines = Backend.ENGINES
@@ -262,6 +263,19 @@ class BraveLedger(unittest.TestCase):
             with patch.object(B, 'ESTABLISHING_WAIT', 0.3), \
                     self.assertRaisesRegex(T.ResearchError, 'BRAVE_QUOTA_ESTABLISHING'):
                 asyncio.run(B.Brave(BRAVE_KEY, B.Ledger(lost, 1000)).search('query'))
+            # #177: AILOCAL_BRAVE_SESSION_CAP sets the per-session cap.
+            for value in ('-1', 'many'):
+                with patch.object(launcher.runtime, 'env_value', {'AILOCAL_BRAVE_SESSION_CAP': value}.get), \
+                        self.assertRaisesRegex(RuntimeError, 'AILOCAL_BRAVE_SESSION_CAP must be'):
+                    launcher.brave_allowance('AILOCAL_BRAVE_SESSION_CAP', 30)
+            with patch.object(launcher.runtime, 'env_value', {'AILOCAL_BRAVE_SESSION_CAP': '1'}.get):
+                cap = launcher.brave_allowance('AILOCAL_BRAVE_SESSION_CAP', 30)
+            capped = R.Research(R.Config('', '', '', '', path.parent / 'capped', brave_key=BRAVE_KEY,
+                                         brave_session_cap=cap))
+            asyncio.run(capped.brave.search('query'))
+            with self.assertRaisesRegex(T.ResearchError, 'BRAVE_SESSION_CAP'):
+                asyncio.run(capped.brave.search('query'))
+            capped.cache.db and capped.cache.db.close()
 
 
 class Provisioning(unittest.TestCase):
