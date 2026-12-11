@@ -59,6 +59,12 @@ ML_BEGIN = "  # >>> BEGIN GENERATED model_list — do not edit <<<"
 ML_END   = "  # >>> END GENERATED model_list <<<"
 AL_BEGIN = "  # >>> BEGIN GENERATED model_group_alias — do not edit <<<"
 AL_END   = "  # >>> END GENERATED model_group_alias <<<"
+OP_BEGIN = "  # >>> BEGIN GENERATED ollama pass-through — do not edit <<<"
+OP_END   = "  # >>> END GENERATED ollama pass-through <<<"
+#: Ollama routes served at /ollama/api/<name>: inference and read-only queries.
+OLLAMA_ROUTES = (("chat", "POST"), ("generate", "POST"), ("embed", "POST"),
+                 ("show", "POST"), ("tags", "GET"), ("ps", "GET"), ("version", "GET"))
+OLLAMA_DEFAULT_URL = "http://host.docker.internal:11434"
 CS_BEGIN = "  # >>> BEGIN GENERATED claude slots — do not edit <<<"
 CS_END   = "  # >>> END GENERATED claude slots <<<"
 
@@ -251,6 +257,30 @@ def gen_alias_block(models: dict[str, dict], clients: dict) -> str:
     return "\n".join(lines) + "\n"
 
 
+def ollama_url() -> str:
+    """Return Ollama's URL as compose resolves it: shell, env file, default."""
+    from ailocal import environment
+    return (os.environ.get("OLLAMA_URL") or environment.value("OLLAMA_URL")
+            or OLLAMA_DEFAULT_URL).rstrip("/")
+
+
+def gen_ollama_block() -> str:
+    """Return the /ollama pass-through entries, URLs written literally.
+
+    A pass-through target cannot append a path to an os.environ/ reference.
+    """
+    base = ollama_url()
+    lines = [OP_BEGIN, "  pass_through_endpoints:"]
+    for name, method in OLLAMA_ROUTES:
+        lines += [f"    - path: /ollama/api/{name}",
+                  f"      target: {base}/api/{name}",
+                  f"      methods: [{method}]",
+                  "      auth: true",
+                  "      timeout: 900"]
+    lines.append(OP_END)
+    return "\n".join(lines) + "\n"
+
+
 def splice(text: str, begin: str, end: str, generated: str, label: str) -> str:
     """Replace a marked region; a missing marker is fatal, never empty."""
     pat = re.compile(re.escape(begin) + r".*?" + re.escape(end) + r"\n?", re.DOTALL)
@@ -266,6 +296,7 @@ def regen_litellm(models: dict[str, dict], clients: dict) -> bool:
     text = splice(text, ML_BEGIN, ML_END, gen_model_list(models), "model_list")
     text = splice(text, AL_BEGIN, AL_END, gen_alias_block(models, clients),
                   "model_group_alias")
+    text = splice(text, OP_BEGIN, OP_END, gen_ollama_block(), "ollama pass-through")
     stage(LITELLM_CONFIG, text)
     return True
 

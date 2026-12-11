@@ -30,7 +30,7 @@ Inference always goes through LiteLLM; there is no direct-Ollama path for an age
 ~/.config/ailocal/.env.local  yours                   provider keys, overrides — WINS
 ```
 
-Every consumer loads them in that order. No key is rotated. `AILOCAL_BIND` in `.env.local` is where the proxy is reachable (`ailocal bind lan|local|<ipv4>`; `127.0.0.1` when unset): any other value is the LAN address of the TLS sidecar, on `AILOCAL_TLS_PORT` (default 4443), while the proxy itself stays on loopback ([019](decisions.md#019-off-loopback-the-proxy-is-reached-only-through-a-tls-sidecar)).
+Every consumer loads them in that order. ailocal never rotates a key; `ailocal key set` replaces the master key with one the owner supplies ([022](decisions.md#022-machines-share-an-owner-set-key-apps-reach-ollama-only-through-the-proxy)). `AILOCAL_BIND` in `.env.local` is where the proxy is reachable (`ailocal bind lan|local|<ipv4>`; `127.0.0.1` when unset): any other value is the LAN address of the TLS sidecar, on `AILOCAL_TLS_PORT` (default 4443), while the proxy itself stays on loopback ([019](decisions.md#019-off-loopback-the-proxy-is-reached-only-through-a-tls-sidecar)).
 
 ## What an install writes
 

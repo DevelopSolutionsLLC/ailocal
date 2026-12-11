@@ -48,6 +48,8 @@ COMMANDS: dict[str, tuple[str, tuple]] = {
     "docker":         ("ailocal.docker_desktop", ()),
     "clients":        ("ailocal.clients", ()),
     "mcp":            ("ailocal.mcp", ()),
+    "key":            ("ailocal.keys", ()),
+    "models":         ("ailocal.models", ()),
 }
 
 #: Answered here so no command mistakes --help for a request; `install` and
@@ -63,6 +65,8 @@ USAGE: dict[str, str] = {
     "docker":   "usage: ailocal docker [check|apply [--yes]|restore]",
     "clients":  "usage: ailocal clients [vscode|codex|claude|all ...] [--dry-run]",
     "mcp":      "usage: ailocal mcp research [--enable-answer]",
+    "key":      "usage: ailocal key set   (reads the key on stdin; never printed)",
+    "models":   "usage: ailocal models require TAG [--digest SHA256]",
 }
 
 #: Help layout: every dispatchable command appears exactly once (gate-asserted).
@@ -72,6 +76,7 @@ GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("lifecycle",                  ("start", "stop", "bind")),
     ("Docker Desktop settings",    ("docker",)),
     ("point a client at it",       ("clients",)),
+    ("share it: one key, app models", ("key", "models")),
     ("bundled research tools",     ("mcp",)),
     ("remove it",                  ("teardown",)),
     ("the active profile",         ("profile",)),
@@ -184,7 +189,7 @@ def main(argv: list[str] | None = None) -> int:
 
     from . import policy as P
     module, fixed = COMMANDS[cmd]
-    with (_lifecycle_lock() if cmd in ("install", "start", "stop", "teardown")
+    with (_lifecycle_lock() if cmd in ("install", "start", "stop", "teardown", "key")
           and not {"-h", "--help"}.intersection(argv)
           else contextlib.nullcontext()):
         try:

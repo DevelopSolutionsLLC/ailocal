@@ -6,6 +6,9 @@ Release policy and the meaning of each bump: [docs/maintenance.md](docs/maintena
 
 ### Added
 
+- `ailocal key set` reads a master key on stdin, stores it in `~/.local/state/ailocal/env` and recreates a running proxy, so several Macs can share one key that the owner sets and rotates by hand (#180, ADR 022). The key must be `sk-` and 32 to 200 letters, digits, `-` or `_`; it is never printed. The command refuses while `.env.local` holds `LITELLM_MASTER_KEY`, which the shell launchers and checks do not read. VS Code keeps a pasted copy and needs the new key pasted again.
+- The proxy serves Ollama's native API at `/ollama/api/{chat,generate,embed,show,tags,ps,version}`, behind the master key, for apps written against Ollama rather than the OpenAI API (#180). Pull, create, copy, push and delete are not served, so a key holder on the network can run models but not replace them. [REAL] 2026-12-11, LiteLLM 1.111.0 on m5max: 401 without the key, 200 with it, 404 for `/ollama/api/pull`, and a streamed `/api/generate` arrived line by line.
+- `ailocal models require TAG [--digest SHA256]` pulls a model an app needs if Ollama does not hold it, refuses a pull that leaves a different manifest digest, and checks that the model loads; a present model is not pulled again (#180).
 - `AILOCAL_BRAVE_SESSION_CAP` in `~/.config/ailocal/.env.local` sets how many Brave requests one client session's research server may make (#177). The cap was fixed at 30, so a session whose research subagents had spent 30 refused Brave with `BRAVE_SESSION_CAP` while the billing-period budget had 954 of 1,000 left. The default stays 30; `0` turns Brave off; the value is read when a client session starts its research server. `AILOCAL_BRAVE_BUDGET` and the ledger are unchanged.
 
 ### Changed

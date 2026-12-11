@@ -94,8 +94,8 @@ _GENERATED_HEADER = """\
 # ailocal — GENERATED STATE. Do not edit; do not commit; do not copy.
 #
 # Secrets ailocal made for this machine. They are regenerated only when absent,
-# never on upgrade: the master key is embedded in every generated client config,
-# so rotating it here would break all of them at once and say nothing.
+# never on upgrade. Change the master key only with `ailocal key set`, which
+# restarts the proxy; clients read it from here, but VS Code keeps a pasted copy.
 #
 # Your own keys and overrides go in the USER file, which wins over this one:
 #   {user}
@@ -132,6 +132,16 @@ def ensure_generated() -> dict[str, str]:
     _write(path, _GENERATED_HEADER.format(user=user_file()),
            {k: made[k] for k in GENERATED})
     return parse(path)
+
+
+def set_generated(name: str, value: str) -> None:
+    """Replace one generated secret and keep the others; `ailocal key set`."""
+    if name not in GENERATED:
+        raise ValueError(f"{name} is not a generated secret")
+    current = ensure_generated()
+    current[name] = value
+    _write(generated_file(), _GENERATED_HEADER.format(user=user_file()),
+           {k: current[k] for k in GENERATED})
 
 
 def ensure_user() -> dict[str, str]:

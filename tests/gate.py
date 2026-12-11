@@ -96,6 +96,7 @@ def _suites(full: bool) -> list:
             ("bundled artifacts", [py, "tests/artifacts.py"] + (["--full"] if full else [])),
             ("checks, commands and documentation", [py, "tests/checks.py"]),
             ("LAN TLS sidecar: certificates, bind refusal, compose, audit", [py, "tests/tls.py"]),
+            ("shared key, /ollama pass-through, app models", [py, "tests/sharing.py"]),
             ("measurement drivers (fixtures, no model)", [py, "tests/measurement-contracts.py"]),
         ]),
         ("INVARIANTS", [
