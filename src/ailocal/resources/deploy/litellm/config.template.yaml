@@ -58,6 +58,12 @@ router_settings:
 
 general_settings:
   master_key: os.environ/LITELLM_MASTER_KEY
+  # Ollama's native API for apps written against it, behind the master key
+  # (LiteLLM 1.84+ authenticates pass-through routes in the open-source build).
+  # An allowlist, not /ollama/*: pull, create and delete stay on the host, so a
+  # key holder on the LAN can run models but not replace them.
+  # >>> BEGIN GENERATED ollama pass-through — do not edit <<<
+  # >>> END GENERATED ollama pass-through <<<
   # Cancel the upstream call when the client hangs up before the first byte.
   # Local prefill is slow, so an Esc or a Codex reconnect usually lands there,
   # and without this the abandoned prompt keeps the only Ollama slot busy until

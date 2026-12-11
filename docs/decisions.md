@@ -186,3 +186,16 @@ Accepted 2026-12-03 (#161).
 
 **Revisit if** ailocal must run reviewed audits without Cadence, or Cadence stops reading ailocal's audit record.
 
+## 022 Machines share an owner-set key; apps reach Ollama only through the proxy
+
+Accepted 2026-12-11 (#180).
+
+**Context.** One owner ran ailocal on three Macs, each with its own generated master key, and an app that speaks Ollama's native API (`/api/chat` with images, `/api/ps`) reached one Mac by opening Ollama on `0.0.0.0:11434` with no authentication. Anyone on the network could run, pull or delete models there. Since LiteLLM 1.84.0 the open-source proxy authenticates pass-through routes (`auth: true`); 1.111.0 is pinned.
+
+**Decision.** `ailocal key set` writes an owner-supplied key into the generated env file, which every reader of the key uses, and refuses while `.env.local` holds one. The LiteLLM config passes `/ollama/api/<route>` to the local Ollama for an allowlist of inference and read routes, each with `auth: true`; targets are literal URLs resolved as Compose resolves `OLLAMA_URL`. Ollama stays on loopback.
+
+**Consequences.** One key, kept outside ailocal, opens every Mac that has it; rotating it means running `ailocal key set` on each. A key holder can run any installed model on a Mac but cannot pull, create or delete one; `ailocal models require` does that on the Mac. A wrong key is refused with 400 ("No connected db"), not 401, because LiteLLM looks an unknown key up in a database the proxy does not have.
+
+**Rejected.** Virtual keys per app: they need LiteLLM's Postgres database, and per-key route lists (`allowed_passthrough_routes`) are Enterprise-only. One `/ollama` route with `include_subpath`: it also forwards pull and delete. Keeping the key in `.env.local`: the shell launchers and checks read only the generated file, so the key would split. Rewriting apps for the OpenAI API: ailocal's model list holds only its own roles, so an app's model would still need a route.
+
+**Revisit if** LiteLLM's open-source build gains per-key route lists, or ailocal adds a database.
