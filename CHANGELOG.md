@@ -2,7 +2,7 @@
 
 Release policy and the meaning of each bump: [docs/maintenance.md](docs/maintenance.md#releasing).
 
-## v0.17.1 (unreleased)
+## v0.17.1 (2026-12-16, patch) — TLS sidecar on ghostunnel v1.12.0
 
 ### Security
 
