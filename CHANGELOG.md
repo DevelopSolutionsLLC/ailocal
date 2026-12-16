@@ -2,6 +2,12 @@
 
 Release policy and the meaning of each bump: [docs/maintenance.md](docs/maintenance.md#releasing).
 
+## v0.16.4 (unreleased)
+
+### Fixed
+
+- The claude-local `artifact` MCP server starts again (#188). Since v0.16.0 it exited at launch with `InvalidSignature: Unable to evaluate type annotations for callable 'publish_tool'` (`NameError: name 'Annotated' is not defined`), and `claude mcp list` reported it `CONNECTION_CLOSED`: `server.py` stores annotations as strings, and mcp evaluates them against module globals, while `Annotated`, `Literal` and pydantic's `Field` were imported inside `build_mcp()`. They are module imports now, and `test_server.py` builds the MCP server. [REAL] 2026-12-16, mcp 2.3.0 on Python 3.15.3: the server answers `initialize`.
+
 ## v0.16.3 (2026-12-16, patch)
 
 ### Fixed

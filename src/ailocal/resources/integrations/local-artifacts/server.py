@@ -25,10 +25,12 @@ import time
 from collections.abc import Mapping
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import Any, NoReturn
+from typing import Annotated, Any, Literal, NoReturn
 
 import architecture
 import mermaid_validate
+# Module level: mcp evaluates the string annotations against these globals.
+from pydantic import Field
 
 PORT = int(os.environ.get("LOCAL_ARTIFACTS_PORT", "7891"))
 MAX_SIZE = 16 * 1024 * 1024  # 16 MiB
@@ -1157,8 +1159,6 @@ TOOL_DESCRIPTION = (
 def build_mcp() -> Any:
     """Build the MCP server; mcp 2.x derives the schema from annotations."""
     from mcp.server.mcpserver import MCPServer
-    from pydantic import Field
-    from typing import Annotated, Literal
 
     # Visible while ToolSearch defers schemas; truncated at 2 KB, so lead first.
     server = MCPServer(name="local-artifacts", instructions=SERVER_INSTRUCTIONS)

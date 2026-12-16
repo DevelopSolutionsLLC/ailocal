@@ -255,6 +255,14 @@ check("occupied port -> says NOT published", "was NOT published" in out, out[:20
 check("occupied port -> names the port", "7898" in out, out[:200])
 blocker.close()
 
+print("\n=== MCP server builds (#188) ===")
+# Locally imported annotation names crashed every launch from v0.16.0.
+try:
+    srv.build_mcp(); built = ""
+except Exception as e:
+    built = repr(e)
+check("build_mcp derives the publish tool schema", not built, built[:200])
+
 print("\n=== unknown routes ===")
 code, _, _ = get("/etc/passwd"); check("unknown path 404s", code == 404, str(code))
 code, _, _ = get("/status"); check("/status responds", code == 200, str(code))
