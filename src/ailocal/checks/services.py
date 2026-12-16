@@ -745,12 +745,12 @@ def check_loopback() -> list[CheckResult]:
                                    remediation="ailocal start"))
         elif why := tls.probe(bind, _dial(exposed[0])[1], connect=_dial(exposed[0])[0]):
             out.append(CheckResult("reachability", FAIL,
-                                   f"{name} on {exposed[0]} does not serve TLS the ailocal CA verifies",
+                                   f"{name} on {exposed[0]} does not serve TLS that verifies against {tls.trust_note()}",
                                    detail=why, remediation="ailocal bind lan && ailocal start"))
         else:
             sidecar = True
             out.append(CheckResult("reachability", PASS,
-                                   f"{name} serves only TLS on {exposed[0]}, verified by the ailocal CA"))
+                                   f"{name} serves only TLS on {exposed[0]}, verified against {tls.trust_note()}"))
     if bind != environment.BIND_LOCAL and not sidecar \
             and not any(r.status is FAIL for r in out):
         out.append(CheckResult("reachability", WARN,
@@ -774,8 +774,8 @@ def check_tls() -> list[CheckResult]:
     problems = [p for p in [tls.address_error(bind), *tls.problems(bind)] if p]
     return [CheckResult("tls", FAIL, f"TLS for {bind}: {p}",
                         remediation="ailocal bind lan && ailocal start") for p in problems] \
-        or [CheckResult("tls", PASS, f"TLS certificate for {bind} verifies against the ailocal CA; "
-                                     "keys are 0600")]
+        or [CheckResult("tls", PASS, f"TLS certificate for {tls.name(bind)} verifies against "
+                                     f"{tls.trust_note()}; keys are 0600")]
 
 
 def check_image_scanner() -> CheckResult:

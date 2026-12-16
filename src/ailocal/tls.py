@@ -1,10 +1,12 @@
 """Issue and verify the TLS material the LAN sidecar serves (decision 019).
 
 Off loopback the proxy is reachable only through the TLS sidecar
-(deploy/tls/compose.yaml). ailocal is its own CA: the operator installs
-`ca.pem` on each client machine. Name constraints confine that CA to private
-IPv4 ranges and `.local`, so a stolen CA key cannot impersonate public sites
-to a machine that trusts it. Private keys are 0600 in 0700 directories under
+(deploy/tls/compose.yaml). A certificate the operator supplies (for example
+from pfSense) in `<config>/tls/` is served when present (#212). Otherwise
+ailocal is its own CA: the operator installs `ca.pem` on each client machine.
+Name constraints confine that CA to private IPv4 ranges and `.local`, so a
+stolen CA key cannot impersonate public sites to a machine that trusts it.
+Private keys are 0600 in 0700 directories under
 the state root, never mounted whole (the sidecar sees only `server/`), never
 printed. Verification is a real TLS handshake, not a parse of the files.
 """
@@ -55,6 +57,68 @@ def server_key() -> Path:
     return root() / "server" / "server.key"
 
 
+def supplied_dir() -> Path:
+    """Return where an operator-supplied certificate is read from."""
+    return policy.config_root() / "tls"
+
+
+def supplied() -> bool:
+    """Return whether an operator-supplied certificate and key are present."""
+    return (supplied_dir() / "cert.pem").is_file() and (supplied_dir() / "key.pem").is_file()
+
+
+def _trust() -> ssl.SSLContext:
+    """Return a client context trusting what LAN clients must trust."""
+    if not supplied():
+        return ssl.create_default_context(cafile=str(ca_cert()))
+    ca = supplied_dir() / "ca.pem"
+    return ssl.create_default_context(cafile=str(ca) if ca.is_file() else None)
+
+
+def trust_note() -> str:
+    """Return what a client machine must trust to verify the sidecar."""
+    if not supplied():
+        return str(ca_cert())
+    ca = supplied_dir() / "ca.pem"
+    return str(ca) if ca.is_file() else "the system roots (a publicly trusted chain)"
+
+
+def _sans(path: Path) -> list[tuple[str, str]]:
+    """Return a certificate's subjectAltName entries as (kind, value)."""
+    exe = shutil.which("openssl")
+    if not exe:
+        raise RuntimeError("TLS_OPENSSL_MISSING: openssl is not on PATH")
+    out = subprocess.run([exe, "x509", "-in", str(path), "-noout", "-ext", "subjectAltName"],
+                         capture_output=True, text=True, timeout=30,
+                         stdin=subprocess.DEVNULL).stdout
+    found = []
+    for entry in re.split(r",\s*|\n\s*", out):
+        kind, _, value = entry.strip().partition(":")
+        if kind in ("DNS", "IP Address") and value:
+            found.append((kind, value.strip()))
+    return found
+
+
+def name(address: str) -> str:
+    """Return the host name clients use to reach the sidecar on `address`.
+
+    A supplied certificate names the host, not ailocal: AILOCAL_TLS_NAME,
+    else the address if it is a SAN, else the first non-wildcard DNS SAN.
+    """
+    if not supplied():
+        return address
+    from . import environment
+    if chosen := os.environ.get("AILOCAL_TLS_NAME") or environment.value("AILOCAL_TLS_NAME"):
+        return chosen
+    try:
+        sans = _sans(supplied_dir() / "cert.pem")
+    except (OSError, subprocess.SubprocessError, RuntimeError):
+        return address
+    if ("IP Address", address) in sans:
+        return address
+    return next((v for k, v in sans if k == "DNS" and not v.startswith("*")), address)
+
+
 def port() -> int:
     """Return the sidecar's host port; process env wins, as in Compose."""
     from . import environment
@@ -63,7 +127,7 @@ def port() -> int:
 
 
 def url(address: str) -> str:
-    return f"https://{address}:{port()}"
+    return f"https://{name(address)}:{port()}"
 
 
 def lan_address() -> str:
@@ -196,17 +260,42 @@ def issue_server(address: str) -> None:
     server_cert().chmod(0o644)
 
 
+def _install_supplied() -> bool:
+    """Copy the supplied certificate and key to what the sidecar mounts.
+
+    Returns whether either file changed, so `ailocal start` recreates the
+    sidecar for a renewed certificate.
+    """
+    _dir(server_cert().parent)
+    changed = False
+    for source, target in ((supplied_dir() / "cert.pem", server_cert()),
+                           (supplied_dir() / "key.pem", server_key())):
+        data = source.read_bytes()
+        if not target.is_file() or target.read_bytes() != data:
+            _private_file(target)
+            target.write_bytes(data)
+            changed = True
+    server_cert().chmod(0o644)
+    server_key().chmod(0o600)
+    return changed
+
+
 def ensure(address: str) -> list[str]:
-    """Create the CA if absent and (re)issue the server certificate if needed.
+    """Install a supplied certificate, or issue one from ailocal's CA.
 
     The CA is reused, so client machines keep trusting a reissued certificate.
-    Returns what was done.
+    A supplied certificate is never reissued: its issuer renews it. Returns
+    what was done.
 
     Raises:
         RuntimeError: openssl is absent or failed.
     """
     done = []
     _dir(root())
+    if supplied():
+        if _install_supplied():
+            done.append(f"serving the certificate supplied in {supplied_dir()} for {name(address)}")
+        return done
     if not (ca_cert().is_file() and ca_key().is_file()):
         _issue_ca()
         done.append(f"created a local CA; install {ca_cert()} on each client machine")
@@ -217,10 +306,11 @@ def ensure(address: str) -> list[str]:
 
 
 def handshake(address: str) -> dict:
-    """Complete an in-memory TLS handshake as a client trusting only the CA.
+    """Complete an in-memory TLS handshake as a client trusting what clients do.
 
     Proves chain, name constraints, SAN and validity with the files the
-    sidecar loads. Returns the verified peer certificate.
+    sidecar loads, for the name clients use. Returns the verified peer
+    certificate.
 
     Raises:
         ssl.SSLError: Verification failed.
@@ -228,9 +318,9 @@ def handshake(address: str) -> dict:
     """
     server = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     server.load_cert_chain(server_cert(), server_key())
-    client = ssl.create_default_context(cafile=str(ca_cert()))
+    client = _trust()
     c_in, c_out, s_in, s_out = (ssl.MemoryBIO() for _ in range(4))
-    c = client.wrap_bio(c_in, c_out, server_hostname=address)
+    c = client.wrap_bio(c_in, c_out, server_hostname=name(address))
     s = server.wrap_bio(s_in, s_out, server_side=True)
     for _ in range(8):
         finished = 0
@@ -250,12 +340,13 @@ def handshake(address: str) -> dict:
 def problems(address: str) -> list[str]:
     """Return every reason the material cannot serve `address`; [] if none."""
     out = []
-    for path in (ca_key(), server_key()):
+    own = not supplied()
+    for path in (ca_key(), server_key()) if own else (server_key(),):
         if not path.is_file():
             out.append(f"{path} is missing")
         elif path.stat().st_mode & 0o777 != 0o600:
             out.append(f"{path} is mode {path.stat().st_mode & 0o777:o}, not 600")
-    for path in (ca_cert(), server_cert()):
+    for path in (ca_cert(), server_cert()) if own else (server_cert(),):
         if not path.is_file():
             out.append(f"{path} is missing")
     if out:
@@ -263,24 +354,25 @@ def problems(address: str) -> list[str]:
     try:
         peer = handshake(address)
     except (ssl.SSLError, OSError) as e:
-        return [f"the certificate does not verify for {address} against the ailocal CA: "
-                f"{getattr(e, 'verify_message', '') or e}"]
+        return [f"the certificate does not verify for {name(address)} against "
+                f"{trust_note()}: {getattr(e, 'verify_message', '') or e}"]
     left = ssl.cert_time_to_seconds(str(peer.get("notAfter"))) - time.time()
     if left < RENEW_SECONDS:
-        out.append(f"the server certificate expires in {max(0, int(left // 86400))} days")
+        out.append(f"the server certificate expires in {max(0, int(left // 86400))} days"
+                   + ("" if own else f"; renew it at its issuer and replace {supplied_dir()}"))
     return out
 
 
 def probe(address: str, listen_port: int | None = None, connect: str | None = None,
           timeout: float = 5) -> str:
-    """Return "" if `address` serves TLS the ailocal CA verifies, else why.
+    """Return "" if `address` serves TLS that clients verify, else why.
 
     `connect` overrides the host dialled, for a listener reached another way.
     """
     try:
-        context = ssl.create_default_context(cafile=str(ca_cert()))
+        context = _trust()
         with socket.create_connection((connect or address, listen_port or port()), timeout=timeout) as raw, \
-                context.wrap_socket(raw, server_hostname=address):
+                context.wrap_socket(raw, server_hostname=name(address)):
             return ""
     except (ssl.SSLError, OSError) as e:
         return f"{type(e).__name__}: {getattr(e, 'verify_message', '') or e}"

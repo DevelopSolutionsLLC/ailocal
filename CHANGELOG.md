@@ -2,6 +2,12 @@
 
 Release policy and the meaning of each bump: [docs/maintenance.md](docs/maintenance.md#releasing).
 
+## v0.17.3 (unreleased)
+
+### Added
+
+- The LAN TLS sidecar serves a certificate you supply, such as one from pfSense, when `~/.config/ailocal/tls/cert.pem` and `key.pem` exist (#212); an optional `ca.pem` names a private issuer. Clients then trust your existing authority instead of installing ailocal's CA, and Claude Code connects, which the CA's IP name constraints prevented (#192). Without supplied files nothing changes. See the guide, "Serve a certificate from your own authority".
+
 ## v0.17.2 (2026-12-16, patch) — LiteLLM request guard, Ollama linked-module audit
 
 ### Security

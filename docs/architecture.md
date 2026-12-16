@@ -147,7 +147,7 @@ The threat model is a single developer workstation: it protects against accident
 
 | Boundary | Protection |
 |---|---|
-| Host ↔ network | Every port binds `127.0.0.1`. Only `ailocal bind lan` (or a private address) adds a listener off loopback: the TLS sidecar in front of the proxy, the one service that authenticates, with a certificate from ailocal's name-constrained CA. A bind that cannot be served over verified TLS is refused, and `ailocal check` fails any off-loopback listener that answers plain HTTP ([019](decisions.md#019-off-loopback-the-proxy-is-reached-only-through-a-tls-sidecar)). Ollama and SearXNG never leave loopback. |
+| Host ↔ network | Every port binds `127.0.0.1`. Only `ailocal bind lan` (or a private address) adds a listener off loopback: the TLS sidecar in front of the proxy, the one service that authenticates, with a certificate the operator supplies or, without one, from ailocal's name-constrained CA. A bind that cannot be served over verified TLS is refused, and `ailocal check` fails any off-loopback listener that answers plain HTTP ([019](decisions.md#019-off-loopback-the-proxy-is-reached-only-through-a-tls-sidecar)). Ollama and SearXNG never leave loopback. |
 | Client ↔ proxy | One shared key, `LITELLM_MASTER_KEY`; unauthenticated requests are rejected. |
 | Proxy ↔ SearXNG | Internal Compose network only. |
 | Proxy ↔ Ollama | Host loopback; Ollama has no authentication and must not be exposed. |

@@ -8,6 +8,7 @@ from __future__ import annotations
 import contextlib
 import io
 import os
+import subprocess
 import sys
 import tempfile
 from pathlib import Path
@@ -67,9 +68,45 @@ def certificate() -> None:
         tls.issue_server(LAN)
         tls.server_key().chmod(0o644)
         found["readable key"] = tls.problems(LAN)
-    check(not found.pop("sound") and all(found.values()),
+    with roots() as box:
+        supplied = issuer(box / "issuer", "proxy.home.example")
+        tls.supplied_dir().mkdir(parents=True)
+        for f in ("cert.pem", "key.pem", "ca.pem"):
+            (tls.supplied_dir() / f).write_bytes((supplied / f).read_bytes())
+        where = tls.supplied_dir()
+        served = {"first": tls.ensure(LAN), "again": tls.ensure(LAN), "url": tls.url(LAN),
+                  "copied": tls.server_cert().read_bytes() == (supplied / "cert.pem").read_bytes(),
+                  "key": mode(tls.server_key()), "own CA": tls.ca_cert().exists(),
+                  "sound": tls.problems(LAN)}
+        (tls.supplied_dir() / "ca.pem").unlink()
+        found["supplied, unknown issuer"] = tls.problems(LAN)
+        (tls.supplied_dir() / "key.pem").write_bytes((issuer(box / "other", "x.example") / "key.pem").read_bytes())
+        tls.ensure(LAN)
+        found["supplied, key mismatch"] = tls.problems(LAN)
+    want = {"first": [f"serving the certificate supplied in {where} for proxy.home.example"],
+            "again": [], "url": "https://proxy.home.example:4443", "copied": True, "key": 0o600,
+            "own CA": False, "sound": []}
+    check(not found.pop("sound") and all(found.values()) and served == want,
           "a SAN that misses the address, an address outside the CA's name constraints, a certificate "
-          "inside the renewal window and a key that is not 0600 are each a problem", repr(found))
+          "inside the renewal window and a key that is not 0600 are each a problem; a supplied "
+          "certificate is served under its own name with no ailocal CA, and fails on an untrusted "
+          "issuer or a mismatched key (#212)", repr((found, served)))
+
+
+def issuer(folder: Path, host: str) -> Path:
+    """Write ca.pem and the cert.pem/key.pem it signs for `host`."""
+    folder.mkdir(parents=True)
+    run = lambda *a: subprocess.run(["openssl", *a], cwd=folder, check=True, capture_output=True)  # noqa: E731
+    run("req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-nodes", "-days", "30",
+        "-subj", "/CN=fixture issuer", "-addext", "basicConstraints=critical,CA:TRUE",
+        "-addext", "keyUsage=critical,keyCertSign", "-keyout", "ca.key", "-out", "ca.pem")
+    run("req", "-new", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-nodes",
+        "-subj", f"/CN={host}", "-keyout", "key.pem", "-out", "leaf.csr")
+    (folder / "ext").write_text(f"subjectAltName=DNS:{host},DNS:*.home.example\nextendedKeyUsage=serverAuth\n"
+                                 "authorityKeyIdentifier=keyid\nsubjectKeyIdentifier=hash\n")
+    run("x509", "-req", "-in", "leaf.csr", "-CA", "ca.pem", "-CAkey", "ca.key", "-CAcreateserial",
+        "-days", "60", "-extfile", "ext", "-out", "cert.pem")
+    return folder
 
 
 def refusal() -> None:

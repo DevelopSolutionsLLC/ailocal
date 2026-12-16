@@ -113,7 +113,7 @@ Every variable below is read by the `claude-local` wrapper for that process only
 
 ### Using the proxy from another machine
 
-`ailocal bind lan` makes the proxy reachable from your network over TLS only; local clients keep plain HTTP on `127.0.0.1:4000` and need no change. It picks the address of the default route (`ailocal bind 192.168.1.20` names one), which must be a private IPv4 address of this Mac, creates a local certificate authority on first use and issues a certificate for that address and `<LocalHostName>.local`. If it cannot, it refuses and changes nothing. `ailocal start` then runs a TLS sidecar on that address only, `https://<address>:4443` (`AILOCAL_TLS_PORT` changes the port), in front of the proxy. Ollama and SearXNG never leave loopback.
+`ailocal bind lan` makes the proxy reachable from your network over TLS only; local clients keep plain HTTP on `127.0.0.1:4000` and need no change. It picks the address of the default route (`ailocal bind 192.168.1.20` names one), which must be a private IPv4 address of this Mac. It serves a certificate you supply, if one is present (next section); otherwise it creates a local certificate authority on first use and issues a certificate for that address and `<LocalHostName>.local`. If it cannot, it refuses and changes nothing. `ailocal start` then runs a TLS sidecar on that address only, `https://<address>:4443` (`AILOCAL_TLS_PORT` changes the port), in front of the proxy. Ollama and SearXNG never leave loopback.
 
 On each client machine:
 
@@ -123,6 +123,16 @@ On each client machine:
 To share one key across several Macs, pipe it to `ailocal key set` on each (`sk-` and at least 32 letters, digits, `-` or `_`); it replaces the generated key and recreates a running proxy, and the old key stops working at once. Paste the new key into VS Code again. An app written against Ollama's API uses `https://<address>:4443/ollama/api/chat` (also `generate`, `embed`, `show`, `tags`, `ps`, `version`) with the same bearer key; pulling and deleting models stay on the Mac, where `ailocal models require <tag>` installs what the app needs.
 
 The CA can sign only private-range addresses and `.local` names, so its key cannot impersonate a public site to a machine that trusts it. `ailocal start` renews the server certificate within 30 days of expiry under the same CA, so clients keep working. If the Mac's address changes, `ailocal start` refuses until `ailocal bind lan` reissues the certificate, again under the same CA. Deleting the state root creates a new CA that every client must trust again. `ailocal bind status` shows the URL, the running sidecar and any certificate problem; `ailocal check` fails if anything off loopback answers plain HTTP or the certificate does not verify. A bind made before 0.16 (`AILOCAL_BIND=0.0.0.0`) is refused by `ailocal start` until you run `ailocal bind lan` or `ailocal bind local`.
+
+### Serve a certificate from your own authority (pfSense)
+
+A certificate your network already issues needs no extra trust on clients and avoids the name constraint that Claude Code cannot verify (#192). Place three files in `~/.config/ailocal/tls/` on the serving Mac:
+
+- `cert.pem`: the server certificate, followed by any intermediate certificates.
+- `key.pem`: its private key, mode 600.
+- `ca.pem` (optional): the authority clients trust, for a private one such as pfSense's own CA. Leave it out for a publicly trusted chain, such as a Let's Encrypt certificate from pfSense's ACME package.
+
+When `cert.pem` and `key.pem` are both present, `ailocal bind lan` and `ailocal start` serve them and create no ailocal CA; remove them to return to the ailocal CA. Clients connect by the name in the certificate: `AILOCAL_TLS_NAME` in `.env.local` if set, else the LAN address if the certificate names it, else its first non-wildcard DNS name. That name must resolve to the Mac's LAN address, for example through a host override in pfSense's DNS resolver; a public authority issues no certificate for a private address or a `.local` name. ailocal never renews a supplied certificate: when its issuer renews it, replace the files and run `ailocal start`, which installs them and restarts the sidecar. `ailocal check` fails inside 30 days of its expiry.
 
 ## Homebrew pinning
 
@@ -141,7 +151,7 @@ To upgrade ailocal: `pipx install --force` the new release tag, then `ailocal st
 
 ## Removing ailocal
 
-`ailocal teardown` removes the containers and volumes, the three login agents and their published `OLLAMA_*` environment, `~/Library/Logs/ailocal`, intact owned patched runtimes, generated presets, Docker Desktop settings it changed (restored), and every client entry it can prove it wrote outside its roots: the two `~/.zshrc` lines, the Copilot instruction file, the `research` and `agent` MCP entries, the VS Code provider group and recommended settings still at their shipped value. `ailocal clients --remove` reverses the client entries alone. Teardown keeps `~/.config/ailocal`, the client root and `/Users/Shared/ollama/models`; delete those by hand. If you used `ailocal bind lan`, also delete `~/.local/state/ailocal/tls` and remove the ailocal CA from every machine that trusts it.
+`ailocal teardown` removes the containers and volumes, the three login agents and their published `OLLAMA_*` environment, `~/Library/Logs/ailocal`, intact owned patched runtimes, generated presets, Docker Desktop settings it changed (restored), and every client entry it can prove it wrote outside its roots: the two `~/.zshrc` lines, the Copilot instruction file, the `research` and `agent` MCP entries, the VS Code provider group and recommended settings still at their shipped value. `ailocal clients --remove` reverses the client entries alone. Teardown keeps `~/.config/ailocal`, the client root and `/Users/Shared/ollama/models`; delete those by hand. If you used `ailocal bind lan`, also delete `~/.local/state/ailocal/tls` and remove the ailocal CA from every machine that trusts it; a supplied certificate in `~/.config/ailocal/tls` is yours to delete.
 
 ## Troubleshooting
 

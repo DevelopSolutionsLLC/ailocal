@@ -411,7 +411,7 @@ def cmd_start(argv: list[str]) -> int:
             from .primitives import wait_until
             step(f"Waiting for the TLS sidecar on {tls.url(lan)}")
             if wait_until(lambda: not tls.probe(lan), 10, 1):
-                ok("TLS verified against the ailocal CA")
+                ok(f"TLS verified against {tls.trust_note()}")
             else:
                 warn(f"the TLS sidecar did not answer: {tls.probe(lan)}")
                 print("  Check logs: docker logs ailocal-tls")
@@ -420,7 +420,7 @@ def cmd_start(argv: list[str]) -> int:
     print(f"\n  LiteLLM API  →  {proxy_url()}\n")
     if lan:
         from . import tls
-        print(f"  LAN API      →  {tls.url(lan)}  (clients trust {tls.ca_cert()})\n")
+        print(f"  LAN API      →  {tls.url(lan)}  (clients trust {tls.trust_note()})\n")
     print("  Clients:  ailocal clients     (Claude Code, Codex, VS Code)")
     print("  Inspect:  ailocal status")
     return 0
@@ -496,7 +496,7 @@ def cmd_bind(argv: list[str]) -> int:
                 bad(problem)
         if running and not any(_bind_matches(configured, line) for line in running):
             warn("the running sidecar does not match the configured address; run ailocal start")
-        print(f"  clients trust: {tls.ca_cert()}")
+        print(f"  clients trust: {tls.trust_note()}")
         return 0
     if want == "local":
         environment.set_bind(environment.BIND_LOCAL)
@@ -524,6 +524,11 @@ def cmd_bind(argv: list[str]) -> int:
     for line in issued:
         ok(line)
     ok(f"LAN clients reach the proxy at {tls.url(address)}; set in {environment.user_file()}")
+    if tls.supplied():
+        print(f"  Clients trust {tls.trust_note()}; the issuer renews the certificate "
+              f"in {tls.supplied_dir()}, then run ailocal start")
+        dim("applies on the next ailocal start; Ollama and SearXNG stay on loopback")
+        return 0
     print(f"  Trust {tls.ca_cert()} on each client machine (public; never copy a .key):")
     print("    macOS:  sudo security add-trusted-cert -d -r trustRoot "
           "-k /Library/Keychains/System.keychain ca.pem")
