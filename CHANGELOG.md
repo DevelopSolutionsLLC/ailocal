@@ -2,11 +2,15 @@
 
 Release policy and the meaning of each bump: [docs/maintenance.md](docs/maintenance.md#releasing).
 
-## v0.16.5 (unreleased)
+## v0.17.0 (2026-12-16, minor) — contract schema 5
+
+### Breaking
+
+- The integration contract is schema 5 (#195). Cadence before v0.10.8 accepts schemas 1 to 3 only and ignores a schema 5 contract, which drops ailocal's audit record, MCP servers and client roots from Cadence. Migration: install Cadence v0.10.8 or later (`pipx install --force git+https://github.com/DevelopSolutionsLLC/cadence.git@v0.10.10`, then `cadence install`) before or with this release.
 
 ### Added
 
-- The integration contract is schema 5 and publishes `launchers.claude`, an argv prefix that starts claude-local (#195). Cadence runs its pull request review on the local model through it, because it reads ailocal only through the contract. Cadence before v0.10.8 accepts schemas 1 to 3 only and ignores a schema 5 contract, so update Cadence first.
+- The contract publishes `launchers.claude`, an argv prefix that starts claude-local (#195). Cadence runs its pull request review on the local model through it, because it reads ailocal only through the contract.
 
 ### Security
 
