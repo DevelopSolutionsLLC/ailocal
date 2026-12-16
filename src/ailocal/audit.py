@@ -140,20 +140,23 @@ _PRE = {"a": -3, "alpha": -3, "b": -2, "beta": -2, "rc": -1}
 
 
 def _key(v: str) -> tuple | None:
-    """Return (release tuple, pre-release rank), or None when unorderable.
+    """Return (release, pre-release rank, dev rank), or None when unorderable.
 
-    PEP 440 pre-releases sort before release; LiteLLM's `-stable` sorts as the
-    bare version. Any other suffix is unorderable → UNVERIFIED, not guessed.
+    PEP 440: `.devN` sorts before its release or pre-release, and a release's
+    dev before its alphas; pre-releases before release; LiteLLM's `-stable` as
+    the bare version. Any other suffix is unorderable → UNVERIFIED, not guessed.
     """
-    m = re.fullmatch(r"v?([0-9]+(?:\.[0-9]+)*)(?:-stable|-?(a|alpha|b|beta|rc)\.?([0-9]*))?",
-                     v.strip())
+    m = re.fullmatch(r"v?([0-9]+(?:\.[0-9]+)*)(?:-stable|-?(a|alpha|b|beta|rc)\.?([0-9]*))?"
+                     r"(?:[.-]?dev\.?([0-9]*))?", v.strip())
     if not m:
         return None
     parts = [int(x) for x in m.group(1).split(".")]
     while len(parts) > 1 and parts[-1] == 0:
         parts.pop()
-    pre = (_PRE[m.group(2)], int(m.group(3) or 0)) if m.group(2) else (0, 0)
-    return tuple(parts), pre
+    dev = m.group(4) is not None
+    pre = ((_PRE[m.group(2)], int(m.group(3) or 0)) if m.group(2)
+           else (-4, 0) if dev else (0, 0))
+    return tuple(parts), pre, (0, int(m.group(4) or 0)) if dev else (1, 0)
 
 
 _OPS = {"<": lambda a, b: a < b, "<=": lambda a, b: a <= b,
