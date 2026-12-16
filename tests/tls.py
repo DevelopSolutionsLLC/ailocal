@@ -142,7 +142,7 @@ def supply_chain() -> None:
     suite.section("audit and update cover the sidecar image")
     pins = {p.name: p for p in audit.pins(lambda: {"ollama": None, "images": {}})}
     sidecar = pins.get(S.TLS_REPO)
-    releases = [{"tag_name": "v1.11.5", "published_at": "2026-10-21T17:38:50Z"}]
+    releases = [{"tag_name": "v1.12.0", "published_at": "2026-12-09T13:35:22Z"}]
     with patch.object(S, "http_json", return_value=releases), \
             patch.object(S, "_run", return_value=SimpleNamespace(stdout="", returncode=0)), \
             patch("ailocal.update.advisory_fixes", return_value=([], "")):
@@ -150,7 +150,7 @@ def supply_chain() -> None:
     with patch.object(environment, "bind", lambda: environment.BIND_LOCAL), \
             patch.object(S, "_running_digest", return_value=("", "")):
         drift = [r.status for r in S.check_no_drift(S.declared_images()) if S.TLS_REPO in r.summary]
-    check(sidecar is not None and sidecar.github == "ghostunnel/ghostunnel" and sidecar.version == "1.11.5"
+    check(sidecar is not None and sidecar.github == "ghostunnel/ghostunnel" and sidecar.version == "1.12.0"
           and update and update[0].status is not BLOCKED and drift == [SKIP],
           "`ailocal audit` checks the sidecar against ghostunnel's advisories, `ailocal update` applies the "
           "version policy to it, and drift skips it on loopback", repr((sidecar, update, drift)))
