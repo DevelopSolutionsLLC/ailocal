@@ -2,6 +2,12 @@
 
 Release policy and the meaning of each bump: [docs/maintenance.md](docs/maintenance.md#releasing).
 
+## v0.17.2 (unreleased)
+
+### Changed
+
+- Research no longer searches Mojeek (#178). Its terms forbid automated access, and SearXNG's engine solves Mojeek's CAPTCHA to search. General web runs on Keenable and mwmbl; a `site:` search runs on Keenable, then Brave. Decision 023 records the choice. Run `ailocal start` to load the new SearXNG settings.
+
 ## v0.17.1 (2026-12-16, patch) — TLS sidecar on ghostunnel v1.12.0
 
 ### Security

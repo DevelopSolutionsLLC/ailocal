@@ -23,12 +23,8 @@ from transport import SECRET_PARAMETERS, ResearchError, allowed, hostname, reque
 # = site narrowing through the site engines; HN search is AND-only.
 # An official keyless API that honours site: (#177).
 SITE_ENGINE = 'keenable'
-# Honours site: but refuses this host after a few queries a minute (403), so
-# it is asked only for a site SITE_ENGINE returned nothing on-topic for.
-SITE_FALLBACK = 'mojeek'
-MAX_SITE_FALLBACKS = 2
 PRESETS = {
-    'web': {'native': [], 'broad': ['keenable', 'mojeek', 'mwmbl'], 'communities': []},
+    'web': {'native': [], 'broad': ['keenable', 'mwmbl'], 'communities': []},
     'forums': {'native': ['hackernews'], 'broad': [],
                'communities': ['reddit.com', 'news.ycombinator.com', 'stackexchange.com', 'lobste.rs']},
     'code': {'native': ['github', 'github code', 'stackoverflow'], 'broad': [], 'communities': []},
@@ -73,8 +69,7 @@ SEARCH_DESCRIPTION = (
     'when its token is configured), research (academic papers only), wikipedia (English Wikipedia '
     'articles; other languages through sites, for example ["de.wikipedia.org"]).\n'
     '- sites: DNS hostnames to restrict results to, for example ["docs.python.org"]; scope is enforced '
-    'on every returned URL. Site searches run on Keenable, then Mojeek for a site Keenable returned '
-    'nothing on-topic for.\n'
+    'on every returned URL. Site searches run on Keenable.\n'
     '- use_brave: Brave Search is a metered provider. Omit it to let the server add Brave, within the '
     'operator\'s budget, only when keyless coverage is thin; true includes Brave from the first request; '
     'false never uses it.\n\n'
@@ -524,21 +519,6 @@ class Research:
             await asyncio.gather(*(run(e, k, None, 'keywords') for e, k in retry))
             fallbacks.append({'from': 'full query', 'to': 'keywords', 'reason': 'AND-only search API returned nothing',
                               'engines': [e[0] for e, _ in retry]})
-        # Communities beside a native API are optional: no fallback traffic.
-        asked = {a['site']: a for a in attempts if a['engines'] == [SITE_ENGINE] and a['site'] in required}
-        weak = [s for s in asked if not covered(s)][:max(0, min(MAX_SITE_FALLBACKS, room()))]
-        if weak and SITE_FALLBACK not in names:
-            warnings.append(f'ENGINE_UNAVAILABLE: {SITE_FALLBACK}')
-        elif weak:
-            def why(entry: Mapping[str, Any]) -> str:
-                status = entry['status'] if entry['status'] != 'ok' else 'no on-topic result'
-                return f"{SITE_ENGINE}: {entry.get('failed', {}).get(SITE_ENGINE, status)}"
-            first = len(attempts)
-            await asyncio.gather(*(run([SITE_FALLBACK], query, s, 'site', why(asked[s])) for s in weak))
-            # Like Brave's, recorded only when the fallback answered (#167).
-            if any(a.get('answered') for a in attempts[first:]):
-                fallbacks.append({'from': SITE_ENGINE, 'to': SITE_FALLBACK, 'sites': weak,
-                                  'reason': 'site engine returned no on-topic result'})
         empty = [s for s in required if not covered(s)]
         thin = covered() < THIN_SOURCES or bool(empty)
         if thin and use_brave is None and self.brave.configured:

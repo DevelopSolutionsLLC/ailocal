@@ -41,15 +41,15 @@ def services() -> None:
             r = S.check_config_mount()
         verdicts.append((r.status, r.remediation))
     # #151: one answering engine must not hide a refused or silent one.
-    probes = {"every engine answers": "9\nbing,mojeek,mwmbl\n\nbing,mojeek,mwmbl\n",
-              "one refused": "7\nbing,mwmbl\nmojeek (Suspended: access denied)\nbing,mojeek,mwmbl\n",
-              "one silent": "7\nbing,mwmbl\n\nbing,mojeek,mwmbl\n"}
+    probes = {"every engine answers": "9\nkeenable,mwmbl\n\nkeenable,mwmbl\n",
+              "one refused": "7\nmwmbl\nkeenable (Suspended: access denied)\nkeenable,mwmbl\n",
+              "one silent": "7\nmwmbl\n\nkeenable,mwmbl\n"}
     external = {}
     for label, out in probes.items():
         with patch.object(S, "container_state", return_value=("running", "")), \
                 patch.object(S, "_run", return_value=SimpleNamespace(returncode=0, stdout=out, stderr="")):
             r = S.check_searxng_external()
-        external[label] = (r.status, "mojeek (" in r.summary)
+        external[label] = (r.status, "keenable (" in r.summary)
     want = {"every engine answers": (PASS, False), "one refused": (WARN, True), "one silent": (WARN, True)}
     check(verdicts == [(FAIL, "ailocal start")] * 2 and external == want,
           "a detached config mount fails and points at `ailocal start`, and the external search "
