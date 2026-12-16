@@ -97,11 +97,24 @@ def failures() -> None:
           "and no launcher variable reaches the caller", repr(results))
 
 
+def contract_launcher() -> None:
+    suite.section("the contract's published launcher runs claude-local (#195)")
+    from ailocal import generation
+    argv = [*generation.CLAUDE_LAUNCHER[:-1], str(TEMPLATE), "-p", "a 'b' c"]
+    r = subprocess.run(argv, env=_box(key=True), capture_output=True, text=True, timeout=10)
+    got = _vars(r.stdout)
+    check(r.returncode == 0 and r.stdout.rstrip().endswith("arg:-p\narg:a 'b' c")
+          and got.get("ANTHROPIC_API_KEY") == KEY
+          and generation.CLAUDE_LAUNCHER[-1] == str(generation.CONFIGURE_ZSH),
+          "launchers.claude starts claude-local and passes arguments unchanged",
+          r.stdout[-300:] + r.stderr[-300:])
+
+
 def main() -> int:
     if not TEMPLATE.is_file() or not os.access("/bin/zsh", os.X_OK):
         suite.skip("launchers", "zsh or the template is missing")
         return suite.report()
-    for section in (environment, failures):
+    for section in (environment, failures, contract_launcher):
         try:
             section()
         except Exception as exc:  # noqa: BLE001
