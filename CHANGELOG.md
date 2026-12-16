@@ -12,6 +12,10 @@ Release policy and the meaning of each bump: [docs/maintenance.md](docs/maintena
 
 - LiteLLM is pinned to v1.113.0 (#193). On 1.111.0, GHSA-mr5r-2ffj-28wp (high) let any holder of the proxy key make the proxy send requests to arbitrary hosts through the Gemini managed-agents routes (`/v1beta/agents`) and read the replies. On a Mac bound to the LAN, that reached the whole Ollama API, which decision 022 withholds from apps. v1.113.0 was published 2026-12-08; its keyless signature is verified against BerriAI's release identity, and it also ships OpenSSL 4.0.4 and semver 3.1.3. Its nodejs-26 26.14.0 still matches CVE-2026-143941/2/3/8, but no process in the container runs node. Run `ailocal update` on every Mac bound to the LAN.
 
+### Fixed
+
+- `ailocal audit` orders PEP 440 `.devN` releases (#197). A GHSA range such as `>= 1.113.0.dev1, < 1.113.0rc2` (GHSA-mr5r-2ffj-28wp) left LiteLLM 1.113.0 unverified.
+
 ## v0.16.4 (2026-12-16, patch)
 
 ### Fixed

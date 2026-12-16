@@ -69,9 +69,11 @@ r = audit.check(LITELLM, fetcher(osv={"litellm": [{"id": "MAL-2026-2144", "summa
 hit = gh(ghsa(">= 1.100.0, < 1.107.1"))
 check(r.result == audit.AFFECTED and r.advisories[0]["malicious"]
       and hit.result == audit.AFFECTED and hit.advisories[0]["fixed"] == ["1.107.1"]
-      and {gh(ghsa(rng)).result for rng in (">= 1.104.0rc1, < 1.104.0rc2", "< 1.99.0")} == {audit.CLEAN},
-      "a malicious record is AFFECTED and flagged; a publisher range is matched by version order: "
-      "inside is AFFECTED with its fix, outside is CLEAN", (r, hit))
+      and {gh(ghsa(rng)).result for rng in (">= 1.104.0rc1, < 1.104.0rc2", "< 1.99.0")} == {audit.CLEAN}
+      and [audit.in_range(v, ">= 1.113.0.dev1, < 1.113.0rc2")
+           for v in ("1.113.0", "1.113.0rc1", "1.113.0.dev2", "1.112.9")] == [False, True, True, False],
+      "a malicious record is AFFECTED and flagged; a publisher range is matched by PEP 440 order, "
+      "`.devN` included: inside is AFFECTED with its fix, outside is CLEAN", (r, hit))
 codes = {"clean": audit.exit_code(audit.report(fetch=fetcher(), pin_list=[LITELLM, NET])),
          "only unverified": audit.exit_code(audit.report(fetch=fetcher(down=("osv.dev",)), pin_list=[NET])),
          "yank beside an outage": audit.exit_code(audit.report(
