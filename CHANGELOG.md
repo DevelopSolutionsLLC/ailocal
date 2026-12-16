@@ -4,6 +4,10 @@ Release policy and the meaning of each bump: [docs/maintenance.md](docs/maintena
 
 ## v0.17.2 (unreleased)
 
+### Added
+
+- `ailocal audit` audits the Go modules and Go standard library linked into the running Ollama daemon, read from the build info its binary embeds (#199). Before, it audited only the patch's declared `[security_dependencies]` and the daemon's version, so nothing reported that stock Ollama 0.40.22 links x/net 0.63.0 and Go 1.26.11, both affected by GO-2026-7051 with no fixed Ollama release. Findings are at module precision: a module in the binary, not a reached call.
+
 ### Changed
 
 - Research no longer searches Mojeek (#178). Its terms forbid automated access, and SearXNG's engine solves Mojeek's CAPTCHA to search. General web runs on Keenable and mwmbl; a `site:` search runs on Keenable, then Brave. Decision 023 records the choice. Run `ailocal start` to load the new SearXNG settings.

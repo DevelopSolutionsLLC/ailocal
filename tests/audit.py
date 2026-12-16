@@ -5,6 +5,7 @@ A fake fetcher stands in for OSV, the registries and GitHub.
 """
 import subprocess
 import sys
+import tempfile
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest import mock
@@ -63,8 +64,14 @@ unread = {"OSV outage": audit.check(NET, fetcher(down=("osv.dev",))).result,
           "unparseable range": gh(ghsa("< 1.106.x-weird")).result,
           "listing truncated at 100": gh(*[ghsa("<1.0")] * 100).result,
           "no advisory source": audit.check(audit.Pin("example/unmapped", "image", "1.0.0", "compose"), fetcher()).result}
-check(set(unread.values()) == {audit.UNVERIFIED},
-      "an advisory answer that could not be read whole is UNVERIFIED, never CLEAN", unread)
+codes = {"clean": audit.exit_code(audit.report(fetch=fetcher(), pin_list=[LITELLM, NET])),
+         "only unverified": audit.exit_code(audit.report(fetch=fetcher(down=("osv.dev",)), pin_list=[NET])),
+         "yank beside an outage": audit.exit_code(audit.report(
+             fetch=fetcher(status={"pypi.org": 404}, down=("osv.dev",)), pin_list=[LITELLM, NET]))}
+check(set(unread.values()) == {audit.UNVERIFIED}
+      and codes == {"clean": 0, "only unverified": 2, "yank beside an outage": 1},
+      "an advisory answer that could not be read whole is UNVERIFIED, never CLEAN; exit status: "
+      "clean 0, unverified 2, and an observed yank outranks a later outage", (unread, codes))
 r = audit.check(LITELLM, fetcher(osv={"litellm": [{"id": "MAL-2026-2144", "summary": "stealer", "affected": []}]}))
 hit = gh(ghsa(">= 1.100.0, < 1.107.1"))
 check(r.result == audit.AFFECTED and r.advisories[0]["malicious"]
@@ -74,12 +81,45 @@ check(r.result == audit.AFFECTED and r.advisories[0]["malicious"]
            for v in ("1.113.0", "1.113.0rc1", "1.113.0.dev2", "1.112.9")] == [False, True, True, False],
       "a malicious record is AFFECTED and flagged; a publisher range is matched by PEP 440 order, "
       "`.devN` included: inside is AFFECTED with its fix, outside is CLEAN", (r, hit))
-codes = {"clean": audit.exit_code(audit.report(fetch=fetcher(), pin_list=[LITELLM, NET])),
-         "only unverified": audit.exit_code(audit.report(fetch=fetcher(down=("osv.dev",)), pin_list=[NET])),
-         "yank beside an outage": audit.exit_code(audit.report(
-             fetch=fetcher(status={"pypi.org": 404}, down=("osv.dev",)), pin_list=[LITELLM, NET]))}
-check(codes == {"clean": 0, "only unverified": 2, "yank beside an outage": 1},
-      "exit status: clean 0, unverified 2, and an observed yank outranks a later outage", codes)
+
+S.section("the running Ollama binary (#199)")
+
+
+def varint(n):
+    out = b""
+    while n >= 0x80:
+        out, n = out + bytes([n & 0x7F | 0x80]), n >> 7
+    return out + bytes([n])
+
+
+def go_binary(path, release, modinfo):
+    """Write a file with a Go 1.18+ build info header at a 16-byte boundary."""
+    info = b"\x30\x77\xaf\x0c" * 4 + modinfo.encode() + b"\xf9\x32\x43\x31" * 4
+    path.write_bytes(b"\0" * 48 + b"\xff Go buildinf:\x08\x02" + b"\0" * 16
+                     + varint(len(release)) + release.encode() + varint(len(info)) + info)
+    return str(path)
+
+
+with tempfile.TemporaryDirectory() as tmp:
+    MODINFO = ("path\tgithub.com/ollama/ollama/cmd\nmod\tgithub.com/ollama/ollama\tv0.40.22\t\n"
+               "dep\tgolang.org/x/net\tv0.63.0\th1:a=\ndep\texample.org/old\tv1.0.0\th1:b=\n"
+               "=>\texample.org/fork\tv1.0.1\th1:c=\n" + "dep\tgolang.org/x/pad\tv0.1.0\th1:d=\n" * 20)
+    binary = go_binary(Path(tmp) / "ollama", "go1.26.11", MODINFO)
+    live = {"ollama": "0.40.22", "ollama_binary": binary, "images": {}}
+    with mock.patch.object(services, "declared_images", lambda: []):
+        linked = [p for p in audit.pins(lambda: live) if p.declared_in.endswith(" (linked)")]
+        missing = [p for p in audit.pins(lambda: {**live, "ollama_binary": str(Path(tmp) / "absent")})
+                   if "linked" in p.declared_in]
+    net = {"golang.org/x/net": [{"id": "GO-2026-7051", "summary": "idna", "affected": []}]}
+    found = audit.check(linked[1], fetcher(osv=net, status={"proxy.golang.org": 404}))
+got = ([(p.name, p.version) for p in linked[:4]], found.result, found.sources,
+       [(p.version, audit.check(p, fetcher()).result) for p in missing])
+check(got == ([("stdlib", "1.26.11"), ("golang.org/x/net", "0.63.0"), ("example.org/fork", "1.0.1"),
+               ("golang.org/x/pad", "0.1.0")], audit.AFFECTED, ["osv.dev (Go)"],
+              [("", audit.UNVERIFIED)]),
+      "the daemon's binary is audited module by module, a replacement in place of its "
+      "original, never through the proxy's publication record; an unreadable binary is "
+      "UNVERIFIED", got)
 
 S.section("image interpreters (#125)")
 LITELLM_IMAGE = "ghcr.io/berriai/litellm"
