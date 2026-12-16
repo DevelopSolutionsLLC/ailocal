@@ -31,12 +31,24 @@ spec.loader.exec_module(mod)
 """
 failed = {}
 for hook in ("reasoning_router", "reasoning_loop_guard", "startup", "tool_repair",
-             "tool_gateway", "capability_registry"):
+             "tool_gateway", "capability_registry", "request_guard"):
     r = subprocess.run([sys.executable, "-I", "-c", _LOADER, HOOKS, hook],
                        capture_output=True, text=True, timeout=60, cwd="/")
     if r.returncode:
         failed[hook] = (r.stderr.strip().splitlines() or [""])[-1]
-check(not failed, "every registered hook imports by path, as LiteLLM loads it (boot crash)", str(failed))
+guard = load_module("request_guard", f"{HOOKS}/request_guard.py")
+refused = {}
+for body in ({"model": "ailocal-primary", "custom_llm_provider": "sap", "api_key": "{}"},
+             {"model": "ailocal-primary", "api_key": "{}"}, {"model": "ailocal-primary"}):
+    try:
+        asyncio.run(guard.RequestGuard().async_pre_call_hook(None, None, body, "acompletion"))
+        refused[len(body)] = None
+    except Exception as e:   # fastapi.HTTPException
+        refused[len(body)] = getattr(e, "status_code", type(e).__name__)
+check(not failed and refused == {3: 400, 2: 400, 1: None},
+      "every registered hook imports by path, as LiteLLM loads it (boot crash); a body naming "
+      "custom_llm_provider or api_key is refused with 400 (GHSA-xxg4-3v2c-w2vc, #208)",
+      (failed, refused))
 
 cr = load_module("capability_registry", f"{HOOKS}/capability_registry.py")
 router = load_module("reasoning_router", f"{HOOKS}/reasoning_router.py")
