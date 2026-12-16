@@ -2,6 +2,12 @@
 
 Release policy and the meaning of each bump: [docs/maintenance.md](docs/maintenance.md#releasing).
 
+## v0.17.1 (unreleased)
+
+### Security
+
+- The TLS sidecar is pinned to ghostunnel v1.12.0 (#202). On a Mac bound to the LAN, trivy raised 8 high findings in the v1.11.5 image (go-jose, glibc, x/net and Go 1.27.3's standard library); v1.12.0, built with Go 1.27.5, leaves 3. None is reachable with the sidecar's flags: govulncheck traces GO-2026-7051 (x/net IDNA) only through `--auto-acme-cert`, which ailocal does not pass, finds GO-2026-7052 not called, and the glibc AT_SECURE flaw needs a setuid program, which the image does not contain. Cadence holds the dispositions. Upgrade every Mac bound to the LAN: `pipx install --force` this tag, then `ailocal start`.
+
 ## v0.17.0 (2026-12-16, minor) — contract schema 5
 
 ### Breaking
@@ -14,7 +20,7 @@ Release policy and the meaning of each bump: [docs/maintenance.md](docs/maintena
 
 ### Security
 
-- LiteLLM is pinned to v1.113.0 (#193). On 1.111.0, GHSA-mr5r-2ffj-28wp (high) let any holder of the proxy key make the proxy send requests to arbitrary hosts through the Gemini managed-agents routes (`/v1beta/agents`) and read the replies. On a Mac bound to the LAN, that reached the whole Ollama API, which decision 022 withholds from apps. v1.113.0 was published 2026-12-08; its keyless signature is verified against BerriAI's release identity, and it also ships OpenSSL 4.0.4 and semver 3.1.3. Its nodejs-26 26.14.0 still matches CVE-2026-143941/2/3/8, but no process in the container runs node. Run `ailocal update` on every Mac bound to the LAN.
+- LiteLLM is pinned to v1.113.0 (#193). On 1.111.0, GHSA-mr5r-2ffj-28wp (high) let any holder of the proxy key make the proxy send requests to arbitrary hosts through the Gemini managed-agents routes (`/v1beta/agents`) and read the replies. On a Mac bound to the LAN, that reached the whole Ollama API, which decision 022 withholds from apps. v1.113.0 was published 2026-12-08; its keyless signature is verified against BerriAI's release identity, and it also ships OpenSSL 4.0.4 and semver 3.1.3. Its nodejs-26 26.14.0 still matches CVE-2026-143941/2/3/8, but no process in the container runs node. Upgrade every Mac bound to the LAN: `pipx install --force` this tag, then `ailocal start`.
 
 ### Fixed
 
