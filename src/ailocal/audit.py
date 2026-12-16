@@ -16,11 +16,14 @@ Running versions and digests are audited beside declared ones. Each run writes
 `state_root()/audit/local.json` for Cadence; a week-old record is unverified.
 The record also lists the interpreter each running image ships (`interpreters`),
 which Cadence audits; only a new image changes it. Each running image's layers
-are scanned with trivy (imagescan.py) into one `image-layers` result.
+are scanned with trivy (imagescan.py) into one `image-layers` result. The Go
+modules and standard library linked into the daemon on :11434 are audited from
+the build info its binary embeds (#199).
 """
 from __future__ import annotations
 
 import json
+import mmap
 import os
 import re
 import sys
@@ -62,14 +65,17 @@ IMAGE_INTERPRETERS = {
 }
 OLLAMA_MODULE = "github.com/ollama/ollama"
 OLLAMA_REPO = "ollama/ollama"
+#: Go 1.18+ build info header: magic, pointer size, flags; 16-byte aligned.
+_BUILDINFO = b"\xff Go buildinf:"
 
 #: Stated in every report so a clean result is never read as wider than it is.
 COVERAGE_GAPS = [
     "image layers: trivy reads the package inventory, not call paths; findings below high, or "
     "with no fixed package, are counted in a note, and a declared image that is not running "
     "is not scanned",
-    "the running Ollama daemon is identified by /api/version only; payload integrity is `ailocal check`'s",
-    "Go modules of the patched Ollama build beyond [security_dependencies] are not resolved",
+    "the running Ollama daemon is identified by /api/version; payload integrity is `ailocal check`'s",
+    "the Ollama daemon's linked Go modules are audited at module precision: a finding says the "
+    "module is linked in, not that its vulnerable code is reached",
     "model weights, AI clients and MCP packages: no advisory source is queried",
     "each running image's interpreter is recorded under `interpreters`, not audited here; "
     "`cadence audit --local` audits it",
@@ -91,6 +97,7 @@ class Pin:
     github: str = ""     # publisher repository whose advisories apply
     pypi: str = ""       # PyPI distribution the image ships, if any
     notes: list[str] = field(default_factory=list)   # what is running, drift
+    registry: bool = True   # False: linked into a binary, so publication is moot
 
 
 @dataclass
@@ -206,14 +213,60 @@ def interpreter(image: str, container: str, probe: Callable[[str], str]) -> dict
     return entry
 
 
+def linked_modules(binary: str) -> tuple[str, list[tuple[str, str]]]:
+    """Return (Go release, [(module, version)]) from a Go binary's build info.
+
+    Raises:
+        Unavailable: No Go 1.18+ build info could be read.
+    """
+    try:
+        with open(binary, "rb") as f, mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ) as m:
+            at = m.find(_BUILDINFO)
+            while at != -1 and at % 16:
+                at = m.find(_BUILDINFO, at + 1)
+            if at == -1 or not m[at + 15] & 2:   # 2: strings inline (Go 1.18+)
+                raise Unavailable(f"{binary} carries no Go 1.18+ build info")
+            pos, fields = at + 32, []
+            for _ in range(2):
+                n = shift = 0
+                while m[pos] & 0x80:
+                    n, shift, pos = n | (m[pos] & 0x7F) << shift, shift + 7, pos + 1
+                n, pos = n | m[pos] << shift, pos + 1
+                fields.append(m[pos:pos + n])
+                pos += n
+        # Module info sits between 16-byte sentinels.
+        release, info = fields[0].decode(), fields[1]
+        info = info[16:-16].decode() if len(info) >= 33 and info[-17:-16] == b"\n" else ""
+    except (OSError, ValueError, IndexError, UnicodeDecodeError) as e:
+        raise Unavailable(f"{binary}: build info unreadable ({type(e).__name__})") from e
+    if not release.startswith("go"):
+        raise Unavailable(f"{binary}: build info names no Go release")
+    deps: list[tuple[str, str]] = []
+    for line in info.splitlines():
+        kind, *rest = line.split("\t")
+        if kind not in ("dep", "=>") or not rest:
+            continue
+        entry = (rest[0], rest[1].lstrip("v") if len(rest) > 1 else "")
+        if kind == "dep":
+            deps.append(entry)
+        elif kind == "=>" and deps:   # a replacement of the dep above
+            deps[-1] = entry
+    return release[2:].split()[0], deps
+
+
 def running() -> dict:
-    """Return the daemon version and each image's container and interpreter."""
+    """Return the daemon's version and binary, and each image's interpreter."""
     from .checks import services
     from .update import _split
-    out: dict = {"ollama": None, "images": {}, "image_ids": {}, "interpreters": []}
+    out: dict = {"ollama": None, "ollama_binary": "", "images": {}, "image_ids": {},
+                 "interpreters": []}
     try:
         out["ollama"] = services.http_json(f"{services.OLLAMA}/api/version").get("version")
     except services.Unreachable:
+        pass
+    try:
+        out["ollama_binary"] = services._listener_executable()
+    except Exception:   # no lsof: the binary is unknown, reported below
         pass
     for ref in services.declared_images():
         repo = _split(ref)[0]
@@ -271,6 +324,19 @@ def pins(probe: Callable[[], dict] = running) -> list[Pin]:
     for mod, ver in spec.get("security_dependencies", {}).items():
         out.append(Pin(mod, "go", ver.lstrip("v"), f"{where} [security_dependencies]",
                        spec=f"{mod}@{ver}"))
+    binary = live.get("ollama_binary", "")
+    try:
+        if not binary:
+            raise Unavailable("no executable found listening on :11434")
+        go, deps = linked_modules(binary)
+    except Unavailable as e:
+        out.append(Pin(OLLAMA_MODULE, "go", "", "running: linked modules",
+                       spec="Ollama (linked modules)", notes=[str(e)]))
+    else:
+        where = f"running: {binary} (linked)"
+        out.append(Pin("stdlib", "go", go, where, spec=f"Go {go}", registry=False))
+        out += [Pin(mod, "go", ver, where, spec=f"{mod}@v{ver}", registry=False)
+                for mod, ver in deps]
 
     versions = (policy.data_root() / "integrations" / "local-artifacts"
                 / "vendor" / "VERSIONS.txt")
@@ -384,7 +450,8 @@ def check(p: Pin, fetch: Callable[..., tuple[int, Any]] | None = None) -> Result
             _osv(r, "PyPI", p.pypi, p.version, fetch)
         elif p.kind == "go":
             _osv(r, "Go", p.name, p.version, fetch)
-            _registry(r, _GO_INFO.format(mod=p.name, version=p.version), "proxy.golang.org", fetch)
+            if p.registry:
+                _registry(r, _GO_INFO.format(mod=p.name, version=p.version), "proxy.golang.org", fetch)
         elif p.kind == "npm":
             _osv(r, "npm", p.name, p.version, fetch)
             _registry(r, _NPM.format(name=p.name, version=p.version), "npm", fetch,
@@ -458,7 +525,13 @@ def _print(doc: dict) -> None:
               "  the host for persistence.")
     print(f"\n▶ ailocal advisory audit ({doc['status']}, {doc['queried_at']})")
     mark = {CLEAN: "✓", AFFECTED: "✗", YANKED: "✗", UNVERIFIED: "⚠"}
+    quiet = [r for r in doc["results"]
+             if r["result"] == CLEAN and r["declared_in"].endswith(" (linked)")]
+    if quiet:   # dozens of clean linked modules would bury the findings
+        print(f"  ✓ clean      {len(quiet)} Go modules   [{quiet[0]['declared_in']}]")
     for r in doc["results"]:
+        if r in quiet:
+            continue
         print(f"  {mark[r['result']]} {r['result']:10s} {r['name']} {r['version'] or '—'}"
               f"   [{r['declared_in']}]")
         for a in r["advisories"]:
