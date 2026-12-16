@@ -199,3 +199,17 @@ Accepted 2026-12-11 (#180).
 **Rejected.** Virtual keys per app: they need LiteLLM's Postgres database, and per-key route lists (`allowed_passthrough_routes`) are Enterprise-only. One `/ollama` route with `include_subpath`: it also forwards pull and delete. Keeping the key in `.env.local`: the shell launchers and checks read only the generated file, so the key would split. Rewriting apps for the OpenAI API: ailocal's model list holds only its own roles, so an app's model would still need a route.
 
 **Revisit if** LiteLLM's open-source build gains per-key route lists, or ailocal adds a database.
+
+## 023 Research uses a search engine only within its terms
+
+Accepted 2026-12-16 (#178).
+
+**Context.** Mojeek's terms (§3.5, read 2026-12-04) forbid access "by any automated means (unless you are an authorised Mojeek API user)" and scraping without consent. SearXNG's Mojeek engine solves Mojeek's proof-of-work CAPTCHA to search, and upstream ships it inactive for that reason. Mojeek also suspended this machine's address after a burst of queries (27 `403` responses on 2026-12-04).
+
+**Decision.** SearXNG loads no Mojeek engine. General web search runs on Keenable and mwmbl, both official keyless APIs; a `site:` search runs on Keenable, then Brave when keyless coverage is thin.
+
+**Consequences.** A site Keenable returns nothing on-topic for has no keyless second source; without a Brave key, that search reports thin coverage. General web has two engines, so one outage halves it.
+
+**Rejected.** Keeping Mojeek and recording the terms as accepted: the terms forbid exactly this use. Mojeek's paid Search API as a keyed provider beside Brave: SearXNG's engine has no API mode, so it needs its own client, allowance and ledger, about the size of `brave.py`, for a second paid fallback.
+
+**Revisit if** a keyless engine that honours `site:` permits automated access, or SearXNG's Mojeek engine gains API-key support (searxng/searxng#6681).
