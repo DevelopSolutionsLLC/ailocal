@@ -2,7 +2,7 @@
 
 Release policy and the meaning of each bump: [docs/maintenance.md](docs/maintenance.md#releasing).
 
-## v0.17.3 (unreleased)
+## v0.17.3 (2026-12-16, patch) — serve a supplied LAN certificate
 
 ### Added
 
