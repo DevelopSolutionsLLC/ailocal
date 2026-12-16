@@ -284,7 +284,50 @@ class Provisioning(unittest.TestCase):
         self.enterContext(contextlib.redirect_stdout(io.StringIO()))
         self.enterContext(contextlib.redirect_stderr(io.StringIO()))
 
-    def test_registration_writes_only_the_given_home_and_never_displaces_a_foreign_server(self):
+    def test_provisioning_survives_a_python_upgrade_and_never_displaces_a_foreign_server(self):
+        # Built through ailocal's venv, the runtime linked Homebrew's Cellar
+        # 3.15.2, which `brew upgrade` deleted: the MCP servers stopped.
+        home = self.root / 'opt/python@3.15/bin'
+        home.mkdir(parents=True)
+        stable = home / f'python{sys.version_info[0]}.{sys.version_info[1]}'
+        stable.write_text('')
+        stable.chmod(0o755)
+        (self.root / 'pyvenv.cfg').write_text(f'home = {home}\n')
+        with patch.object(C.sys, 'prefix', str(self.root)), patch.object(C.sys, 'base_prefix', '/'):
+            self.assertEqual(C._venv_base_python(), str(stable))
+
+        (self.root / 'requirements.txt').write_text('mcp\n')
+        venv = self.root / 'state/local-research/.venv'
+        calls = []
+        def sh(*args, **_):
+            calls.append(args[:3])
+            if args[1:3] == ('-m', 'venv'):
+                (venv / 'bin').mkdir(parents=True, exist_ok=True)
+                for stale in venv.iterdir():
+                    if stale.is_file():
+                        stale.unlink()   # --clear
+                (venv / 'bin/python').unlink(missing_ok=True)
+                (venv / 'bin/python').write_text('')
+            return 0
+        def provision():
+            calls.clear()
+            return C.provision_mcp_runtime(self.root, 'local-research')
+        rebuild = [(str(stable), '-m', 'venv'), (str(venv / 'bin/python'), '-m', 'pip')]
+        with patch.object(C.policy, 'state_root', return_value=self.root / 'state'), \
+                patch.object(C, '_venv_base_python', return_value=str(stable)), \
+                patch.object(C, '_sh', side_effect=sh):
+            self.assertEqual(provision(), venv / 'bin/python')
+            self.assertEqual(calls, rebuild)
+            provision()
+            self.assertEqual(calls, [], 'a converged runtime is left alone')
+            (venv / '.base-python').unlink()   # built before this fix
+            provision()
+            self.assertEqual(calls, rebuild)
+            (venv / 'bin/python').unlink()
+            (venv / 'bin/python').symlink_to(self.root / 'Cellar/3.15.2/python3.15')
+            provision()
+            self.assertEqual(calls, rebuild, 'a dangling interpreter is rebuilt')
+
         cj = self.root / '.claude.json'
         def native(args, **kwargs):   # `claude mcp add-json`, which owns the write
             # Without CLAUDE_CONFIG_DIR the CLI writes the hosted home.

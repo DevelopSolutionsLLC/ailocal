@@ -2,6 +2,12 @@
 
 Release policy and the meaning of each bump: [docs/maintenance.md](docs/maintenance.md#releasing).
 
+## v0.16.3 (unreleased)
+
+### Fixed
+
+- The agent, research and artifact MCP servers keep starting after a Homebrew Python patch upgrade (#184). Their venvs were built through ailocal's own venv, so they linked the versioned install (`Cellar/python@3.15/3.15.2`) that `brew upgrade` deleted, and every client reported the servers as disconnected. A venv is now built from the stable interpreter ailocal's venv names (`opt/python@3.15`) and records it; `ailocal clients claude` rebuilds one built from any other base or whose interpreter is gone. [REAL] 2026-12-16, Homebrew Python 3.15.3: a runtime provisioned by this code links `/opt/homebrew/opt/python@3.15/bin/python3.15` and imports `mcp`. Run `ailocal clients claude` once after upgrading to move existing runtimes onto the stable base.
+
 ## v0.16.2 (2026-12-11, patch)
 
 ### Added

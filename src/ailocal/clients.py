@@ -675,15 +675,46 @@ def _artifact_source() -> Path:
     return policy.data_root() / "integrations/local-artifacts"
 
 
+def _venv_base_python() -> str:
+    """Return the interpreter that builds integration venvs.
+
+    From inside a venv, `-m venv` links to the resolved versioned install
+    (Homebrew's Cellar), which the next patch upgrade deletes; the `home`
+    this venv was built from is the stable path, such as `opt/python@3.15`.
+    """
+    if sys.prefix != sys.base_prefix:
+        try:
+            for line in (Path(sys.prefix) / 'pyvenv.cfg').read_text().splitlines():
+                key, sep, value = line.partition('=')
+                if sep and key.strip() == 'home':
+                    base = Path(value.strip()) / f'python{sys.version_info[0]}.{sys.version_info[1]}'
+                    if os.access(base, os.X_OK):
+                        return str(base)
+        except OSError:
+            pass
+    return sys.executable
+
+
 def provision_mcp_runtime(src: Path, name: str) -> Path | None:
-    """Provision a bundled MCP component's own venv, separate from core."""
+    """Provision a bundled MCP component's own venv, separate from core.
+
+    Idempotent: rebuilds a venv whose interpreter is gone or was built from
+    another base, and reinstalls when the requirements change.
+    """
     venv = policy.state_root() / name / '.venv'
     py = venv / 'bin/python'
     req = src / 'requirements.txt'
-    if not py.is_file():
-        if _sh(sys.executable, '-m', 'venv', '--clear', str(venv)) or not py.is_file():
+    base = _venv_base_python()
+    marker = venv / '.base-python'
+    try:
+        built_from = marker.read_text().strip()
+    except OSError:
+        built_from = None
+    if not py.is_file() or built_from != base:
+        if _sh(base, '-m', 'venv', '--clear', str(venv)) or not py.is_file():
             warn(f'could not create {name} runtime')
             return None
+        marker.write_text(base + '\n')
     stamp = venv / '.requirements.sha'
     from .primitives import sha256_file
     want = sha256_file(req)
