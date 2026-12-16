@@ -4,6 +4,10 @@ Release policy and the meaning of each bump: [docs/maintenance.md](docs/maintena
 
 ## v0.17.2 (unreleased)
 
+### Security
+
+- The LiteLLM proxy refuses a request body that names `custom_llm_provider` or `api_key` (#208). In the pinned 1.113.0, GHSA-xxg4-3v2c-w2vc (high) lets a key holder switch an `ailocal-*` route to the SAP provider with a JSON `api_key` and make the proxy POST to any URL it can reach and return the reply; on a Mac bound to the LAN, every key holder on the network gets that reach. 1.114.0 fixes it and becomes eligible on 2026-12-23; no 1.113.x release does. The other 21 advisories 1.114.0 fixes need a database, MCP servers, guardrails, a response cache, Langfuse callbacks, custom auth, OAuth2 Proxy, a non-boolean pass-through `auth` or Python's optimized mode, none of which the proxy has. Run `ailocal start` on every Mac.
+
 ### Added
 
 - `ailocal audit` audits the Go modules and Go standard library linked into the running Ollama daemon, read from the build info its binary embeds (#199). Before, it audited only the patch's declared `[security_dependencies]` and the daemon's version, so nothing reported that stock Ollama 0.40.22 links x/net 0.63.0 and Go 1.26.11, both affected by GO-2026-7051 with no fixed Ollama release. Findings are at module precision: a module in the binary, not a reached call.
