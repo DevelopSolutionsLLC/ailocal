@@ -4,6 +4,7 @@
 Staged loopback backends; no paid queries; temp state only.
 """
 import asyncio, contextlib, io, json, socket, subprocess, sys, tempfile, threading
+from datetime import datetime, timedelta, timezone
 import unittest
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
@@ -32,13 +33,15 @@ class Backend:
 
     Query markers: `many` returns six results, `loose` matches one term,
     as Bing did (#152), `refused`/`silent` fail Keenable, `engines-down` all;
-    `void` empties every engine (#167).
+    `void` empties every engine (#167); `dated` gives each engine a page
+    published today, one 60 days ago and one undated, mwmbl undated only (#216).
     """
     ENGINES = ('keenable', 'mwmbl', 'github', 'stackoverflow', 'hackernews', 'meta.discourse',
                'openalex', 'arxiv')
 
     def __init__(self):
         self.brave, self.prompt, self.engines = [], None, self.ENGINES
+        self.requests = []
         self.answer = 'Supported by the supplied evidence [S1].'
 
     async def handle(self, reader, writer):
@@ -50,18 +53,34 @@ class Backend:
             extra, args = b'', parse_qs(urlsplit(path).query)
             q = args.get('q', [''])[0]
             domain = q.split('site:')[-1] if 'site:' in q else 'docs.example.org'
+            today = datetime.now(timezone.utc)
+            new, old = today.isoformat(), (today - timedelta(days=60)).isoformat()
+            if path != '/config':
+                self.requests.append((urlsplit(path).path, {k: v[0] for k, v in args.items()}))
             if path == '/config':
-                data = {'engines': [{'name': e} for e in self.engines]}
+                data = {'engines': [{'name': e, 'time_range_support': e in ('hackernews', 'meta.discourse')}
+                                    for e in self.engines]}
             elif path.startswith('/brave?'):
                 self.brave.append(headers)
                 data = {'web': {'results': [{'url': f'https://{domain}/brave/page', 'title': 't',
                                              'description': q, 'data': {}}]}}
+                if 'dated' in q:
+                    # An undated copy of the page Keenable dates 60 days ago.
+                    data['web']['results'][0]['page_age'] = new
+                    data['web']['results'] += [
+                        {'url': f'https://{domain}/brave/old', 'title': 't', 'description': q, 'page_age': old},
+                        {'url': f'https://{domain}/keenable/page1', 'title': 't', 'description': q}]
                 extra = ''.join(f'{k}: {v}\r\n' for k, v in HEADERS.items()).encode()
             elif path.startswith('/search?'):
                 engine = args['engines'][0].split(',')[0]
                 text = q.split()[0] if 'loose' in q else q
                 data = {'results': [{'url': f'https://{domain}/{engine}/page{i}', 'title': 's', 'content': text,
                                      'engines': [engine]} for i in range(6 if 'many' in q else 1)]}
+                if 'dated' in q:
+                    data = {'results': [
+                        {'url': f'https://{domain}/{e}/page{i}', 'title': 's', 'content': q, 'engines': [e],
+                         **({'publishedDate': when} if when and e != 'mwmbl' else {})}
+                        for e in args['engines'][0].split(',') for i, when in enumerate((new, old, None))]}
                 if engine == 'keenable' and 'refused' in q:
                     data = {'results': [], 'unresponsive_engines': [['keenable', 'Suspended: access denied']]}
                 elif engine == 'keenable' and 'silent' in q:
@@ -119,7 +138,7 @@ class Search(unittest.IsolatedAsyncioTestCase):
                 with self.assertRaisesRegex(T.ResearchError, 'INVALID_CITATIONS'):
                     await self.r.answer(f'q{i}', DOCS)
 
-    async def test_a_search_keeps_its_scope_and_a_failure_names_each_cause_never_the_key(self):
+    async def test_a_search_keeps_its_scope_and_date_floor_and_a_failure_names_each_cause_never_the_key(self):
         # The wikipedia preset narrows the site engine to en.wikipedia (#163).
         wiki = await self.r.search('ownership types', preset='wikipedia', use_brave=False)
         self.assertEqual({urlsplit(s['url']).hostname for s in wiki['sources']}, {'en.wikipedia.org'})
@@ -189,6 +208,69 @@ class Search(unittest.IsolatedAsyncioTestCase):
             await keyless.search('ownership types', preset='wikipedia', use_brave=True)
         self.backend.engines = Backend.ENGINES
         keyless.cache.db and keyless.cache.db.close()
+        # #216: since filters where an engine can and marks what it could not.
+        self.backend.requests.clear()
+        today = datetime.now(timezone.utc).date()
+        since = (today - timedelta(days=3)).isoformat()
+        for bad in ('2026-13-01', '12/08/2026', '2026-12-08T00:00', ' 2026-12-08', '', 20261208,
+                    (today + timedelta(days=2)).isoformat()):
+            with self.assertRaisesRegex(T.ResearchError, '^INVALID_SINCE'):
+                await self.r.search('dated firmware reports', since=bad)
+        self.assertEqual(self.backend.requests, [])
+        self.assertEqual([R.time_range((today - timedelta(days=d)).isoformat(), today)
+                          for d in (-1, 0, 1, 6, 7, 27, 28, 364, 365)],
+                         ['day', 'day', 'week', 'week', 'month', 'month', 'year', 'year', None])
+        self.assertEqual([R.published_date(v) for v in ('2026-12-10T08:00:00', '2026-12-10', '2026-13-40', 'today', None)],
+                         ['2026-12-10', '2026-12-10', None, None, None])
+
+        def sent(path, engines=None):
+            return [a for p, a in self.backend.requests if p == path and (not engines or a['engines'] == engines)]
+        # Without since nothing is filtered and no engine receives a date.
+        plain = await self.r.search('dated firmware notes', use_brave=True)
+        self.assertEqual((plain['since'], {s['date_filtered'] for s in plain['sources']},
+                          [a for _, a in self.backend.requests if 'time_range' in a or 'freshness' in a],
+                          sum(s['published'] is not None for s in plain['sources'])), (None, {False}, [], 4))
+        self.backend.requests.clear()
+
+        # web: neither keyless engine filters; Brave takes a freshness range.
+        web = await self.r.search('dated firmware reports', use_brave=True, since=since)
+        by_path = {urlsplit(s['url']).path: (s['published'], s['date_filtered']) for s in web['sources']}
+        self.assertEqual(by_path, {
+            '/keenable/page0': (today.isoformat(), True), '/keenable/page2': (None, False),
+            '/mwmbl/page0': (None, False), '/mwmbl/page1': (None, False), '/mwmbl/page2': (None, False),
+            '/brave/page': (today.isoformat(), True)})
+        searx, brave = web['attempts']
+        self.assertEqual((sent('/search'), sent('/brave')[0]['freshness'], brave['freshness']),
+                         ([{'q': 'dated firmware reports', 'format': 'json', 'engines': 'keenable,mwmbl'}],
+                          f'{since}to{today.isoformat()}', f'{since}to{today.isoformat()}'))
+        self.assertEqual((searx['since'], brave['since'], web['since'], web['coverage']['date_filtered']),
+                         ({'engines': {'keenable': 'post_filtered', 'mwmbl': 'unsupported'},
+                           'dropped_older': 1, 'undated': 4},
+                          {'engines': {'brave': 'native'}, 'dropped_older': 1, 'undated': 0},
+                          {'date': since, 'native': ['brave'], 'post_filtered': ['keenable'],
+                           'unsupported': ['mwmbl'], 'dropped_older': 2, 'unverified_sources': 4}, 2))
+        self.assertIn(f'SINCE_NOT_APPLIED: 4 of 6 sources have date_filtered false (no engine date filter and no '
+                      f'publication date) and may predate {since}; engines that applied no filter and returned no dates: mwmbl',
+                      web['warnings'])
+        self.backend.requests.clear()
+
+        # forums: Hacker News takes SearXNG's time_range; site searches do not.
+        forums = await self.r.search('dated firmware reports', preset='forums', use_brave=False, since=since)
+        self.assertEqual(([a.get('time_range') for a in sent('/search', 'hackernews')],
+                          [a.get('time_range') for a in sent('/search', 'keenable')], sent('/brave')),
+                         (['week'], [None] * 4, []))
+        hn = forums['attempts'][0]
+        self.assertEqual((hn['time_range'], hn['since'], forums['since']['native'], forums['since']['post_filtered'],
+                          {s['date_filtered'] for s in forums['sources'] if s['engines'] == ['hackernews']}),
+                         ('week', {'engines': {'hackernews': 'native'}, 'dropped_older': 1, 'undated': 1},
+                          ['hackernews'], ['keenable'], {True}))
+        self.assertFalse(any(s['published'] and s['published'] < since for s in forums['sources']))
+        # A date changes the search: it is not a repeat of the undated one.
+        other = await self.r.search('dated firmware reports', preset='forums', use_brave=False,
+                                    since=(today - timedelta(days=400)).isoformat())
+        self.assertNotIn('time_range', other['attempts'][0])
+        self.assertEqual(other['attempts'][0]['since']['engines'], {'hackernews': 'post_filtered'})
+        self.assertFalse(any('REPEATED_CALL' in w for w in other['warnings']))
 
     async def test_transport_never_connects_to_a_private_address(self):
         self.assertFalse(any(map(T.public_address, ('127.0.0.1', '10.0.0.1', '169.254.169.254', '::1', '::ffff:127.0.0.1',

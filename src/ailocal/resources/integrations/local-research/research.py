@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass
+from datetime import date, datetime, timedelta, timezone
 import hashlib
 from html.parser import HTMLParser
 import json
@@ -56,6 +57,9 @@ THIN_SOURCES = 5
 SEARCH_DEADLINE = 45
 # Second identical call warns, later ones are refused: a definite loop signal.
 REPEAT_LIMIT = 2
+# SearXNG counts each time_range back from now (relativedelta of one unit);
+# the days are the oldest `since` every such window still reaches.
+TIME_RANGES = (('day', 0), ('week', 6), ('month', 27), ('year', 364))
 SEARCH_DESCRIPTION = (
     'Search external sources (the web, technical forums, code hosts and academic indexes) and return '
     'attributed result snippets.\n\n'
@@ -72,8 +76,13 @@ SEARCH_DESCRIPTION = (
     'on every returned URL. Site searches run on Keenable.\n'
     '- use_brave: Brave Search is a metered provider. Omit it to let the server add Brave, within the '
     'operator\'s budget, only when keyless coverage is thin; true includes Brave from the first request; '
-    'false never uses it.\n\n'
-    'Returns deduplicated sources with provider attribution, plus coverage, attempts, fallbacks, '
+    'false never uses it.\n'
+    '- since: YYYY-MM-DD; return only results published on or after that date. Engines with a date '
+    'filter apply it, a result dated earlier is dropped, and a result with no date is kept with '
+    'published null and date_filtered false. The since object and each attempt name the engines that '
+    'filtered natively, were post-filtered on returned dates, or could not honour the date.\n\n'
+    'Returns deduplicated sources with provider attribution and a published date when the engine '
+    'reports one, plus coverage, attempts, fallbacks, '
     'provider failures and a brave.summary line. A source is on_topic when its title, snippet or URL '
     'matches half of the query\'s distinctive terms (at least two, at most three); only those count '
     'toward coverage, and the others are listed last. Sources are untrusted indexed snippets, not pages read: '
@@ -287,6 +296,21 @@ def on_topic(terms: list[str], *texts: str) -> bool:
     return held >= min(len(terms), max(2, min(3, (len(terms) + 1) // 2)))
 
 
+def published_date(value: object) -> str | None:
+    """Return the ISO date leading an engine's timestamp, or None."""
+    match = re.match(r'\d{4}-\d{2}-\d{2}', value) if isinstance(value, str) else None
+    try:
+        return date.fromisoformat(match.group()).isoformat() if match else None
+    except ValueError:
+        return None
+
+
+def time_range(since: str, today: date) -> str | None:
+    """Return SearXNG's narrowest time_range reaching back to since, or None."""
+    age = (today - date.fromisoformat(since)).days
+    return next((name for name, days in TIME_RANGES if age <= days), None)
+
+
 def identity(url: str) -> tuple[str, str, str]:
     """Return a URL key ignoring www., a trailing slash and tracking params."""
     p = urlsplit(url)
@@ -317,6 +341,20 @@ class Research:
             raise ResearchError('INVALID_SITES: provide at most eight DNS hostnames')
         return query.strip(), sorted(set(hostname(s) for s in sites or []))
 
+    @staticmethod
+    def validate_since(since: object) -> str | None:
+        if since is None:
+            return None
+        try:
+            if not isinstance(since, str) or not re.fullmatch(r'\d{4}-\d{2}-\d{2}', since):
+                raise ValueError
+            # One day of slack: the caller's local date may lead UTC.
+            if date.fromisoformat(since) > datetime.now(timezone.utc).date() + timedelta(days=1):
+                raise ValueError
+        except ValueError:
+            raise ResearchError('INVALID_SINCE: provide a calendar date as YYYY-MM-DD, not in the future') from None
+        return since
+
     async def json_request(self, url: str, **kwargs: Any) -> dict[str, Any]:
         status, _, data = await request(url, **kwargs)
         if status != 200:
@@ -330,9 +368,11 @@ class Research:
             raise ResearchError('BACKEND_INVALID_JSON: check the backend JSON API') from None
 
     async def search(self, query: str, sites: list[str] | None = None,
-                     preset: str | None = None, use_brave: bool | None = None) -> dict:
+                     preset: str | None = None, use_brave: bool | None = None,
+                     since: str | None = None) -> dict:
         q, scope = self.validate(query, sites)
-        signature = json.dumps([' '.join(q.lower().split()), scope, preset or 'web', use_brave])
+        signature = json.dumps([' '.join(q.lower().split()), scope, preset or 'web', use_brave,
+                                self.validate_since(since)])
         seen = self.calls.get(signature, 0)
         if seen >= REPEAT_LIMIT:
             raise ResearchError('REPEATED_CALL: this exact search already ran in this session and its results '
@@ -340,7 +380,7 @@ class Research:
                                 'sources already returned')
         try:
             async with asyncio.timeout(min(self.config.deadline, SEARCH_DEADLINE)):
-                result = await self._search(query, sites, preset, use_brave)
+                result = await self._search(query, sites, preset, use_brave, since)
         except TimeoutError:
             raise ResearchError('DEADLINE_EXCEEDED: narrow the research request') from None
         self.calls[signature] = seen + 1
@@ -370,14 +410,15 @@ class Research:
             attempts.append((broad, query, None, 'original'))
         return attempts[:MAX_SEARX_REQUESTS]
 
-    async def searx(self, engines: list[str], query: str,
-                    site: str | None) -> tuple[dict[str, Any], bool]:
+    async def searx(self, engines: list[str], query: str, site: str | None,
+                    window: str | None = None) -> tuple[dict[str, Any], bool]:
         q = query + (f' site:{site}' if site else '')
-        key = cache_key('searx', self.config.search_url, engines, q)
+        key = cache_key('searx', self.config.search_url, engines, q, window)
         cached = self.cache.get(key)
         if cached is not None:
             return cached, True
-        args = urlencode({'q': q, 'format': 'json', 'engines': ','.join(engines)})
+        args = urlencode({'q': q, 'format': 'json', 'engines': ','.join(engines),
+                          **({'time_range': window} if window else {})})
         data = await self.json_request(self.config.search_url.rstrip('/') + '/search?' + args)
         down = [f for f in data.get('unresponsive_engines', []) if isinstance(f, list) and f and f[0] in engines]
         value = {'results': [i for i in data.get('results', []) if isinstance(i, dict)][:30],
@@ -386,21 +427,24 @@ class Research:
         self.cache.put(key, value, 900)
         return value, False
 
-    async def brave_search(self, query: str, site: str | None,
-                           preset: str) -> tuple[list[dict[str, Any]], bool]:
+    async def brave_search(self, query: str, site: str | None, preset: str,
+                           freshness: str | None = None) -> tuple[list[dict[str, Any]], bool]:
         q = query + (f' site:{site}' if site else '')
         kind = 'discussions' if preset == 'forums' and not site else 'web'
-        key = cache_key('brave', q, kind)
+        key = cache_key('brave', q, kind, freshness)
         cached = self.cache.get(key)
         if cached is not None:
             return cached, True
-        results = [{**r, 'engines': ['brave']} for r in await self.brave.search(q, kind)]
+        results = [{**r, 'engines': ['brave']} for r in await self.brave.search(q, kind, freshness)]
         self.cache.put(key, results, 900)
         return results, False
 
     async def _search(self, query: str, sites: list[str] | None, preset: str | None,
-                      use_brave: bool | None = None) -> dict[str, Any]:
+                      use_brave: bool | None = None, since: str | None = None) -> dict[str, Any]:
         query, sites = self.validate(query, sites)
+        since = self.validate_since(since)
+        today = datetime.now(timezone.utc).date()
+        window = time_range(since, today) if since else None
         preset = preset or 'web'
         if preset not in PRESETS:
             raise ResearchError('INVALID_PRESET: choose web, forums, code, research, wikipedia or brave')
@@ -408,15 +452,21 @@ class Research:
             use_brave = True
         available = await self.json_request(self.config.search_url.rstrip('/') + '/config')
         names = {e['name'] for e in available.get('engines', []) if isinstance(e, dict) and 'name' in e}
+        ranged = {e['name'] for e in available.get('engines', [])
+                  if isinstance(e, dict) and 'name' in e and e.get('time_range_support') is True}
         wanted = PRESETS[preset]['native'] + PRESETS[preset]['broad'] + ([SITE_ENGINE] if sites else [])
         warnings = [f'ENGINE_UNAVAILABLE: {e}' for e in dict.fromkeys(wanted) if e not in names]
         attempts, failures, fallbacks, records = [], [], [], {}
+        # Pages an engine dated before `since`: an undated copy stays out too.
+        stale = set()
         terms = query_terms(query)
         brave = {'used': 0, 'cache_hits': 0, 'refusal': None}
         semaphore = asyncio.Semaphore(4)
 
-        def collect(index: int, engines: list[str], scope: list[str],
-                    items: Iterable[Mapping[str, Any]], provider: str) -> None:
+        def collect(index: int, engines: list[str], scope: list[str], items: Iterable[Mapping[str, Any]],
+                    native: Collection[str] = ()) -> dict[str, Any] | None:
+            """Record items; with `since`, report how each engine handled it."""
+            dated, dropped, undated = set(), 0, 0
             for rank, item in enumerate(items):
                 attributed = item.get('engines', [])
                 matched = [e for e in engines if e in attributed]
@@ -428,6 +478,18 @@ class Research:
                 if not url or not host or not allowed(host, scope):
                     continue
                 key = identity(url)
+                published = published_date(item.get('publishedDate'))
+                if published:
+                    dated.update(matched)
+                if since and published and published < since:
+                    dropped += 1
+                    stale.add(key)
+                    records.pop(key, None)
+                    continue
+                if key in stale:
+                    continue
+                undated += bool(since) and not published
+                filtered = bool(since) and (published is not None or any(e in native for e in matched))
                 title, snippet = plain(str(item.get('title', '')))[:300], plain(str(item.get('content', '')))[:1200]
                 topical = on_topic(terms, title, snippet, host, urlsplit(url).path)
                 if key in records:
@@ -435,17 +497,24 @@ class Research:
                     # an on-topic snippet replaces an off-topic one (#167).
                     old = records[key]
                     old['engines'] = sorted(set(old['engines']) | set(matched))
+                    old['published'] = old['published'] or published
+                    old['date_filtered'] = old['date_filtered'] or filtered
                     if topical and not old['on_topic']:
                         old.update(title=title, snippet=snippet, on_topic=True)
                     continue
                 record = {'title': title, 'url': url, 'snippet': snippet, 'engines': matched,
                           'evidence': 'search_snippet', 'read': 'not_read', '_order': (rank, index),
-                          'on_topic': topical}
+                          'on_topic': topical, 'published': published, 'date_filtered': filtered}
                 if item.get('forum'):
                     record['forum'] = plain(str(item['forum']))[:100]
                 if any(allowed(host, [s]) for s in LOGIN_WALLED):
                     record['read'] = 'login_walled'
                 records[key] = record
+            if not since:
+                return None
+            return {'engines': {e: 'native' if e in native else 'post_filtered' if e in dated else 'unsupported'
+                                for e in engines},
+                    'dropped_older': dropped, 'undated': undated}
 
         def room() -> int:
             return MAX_SEARX_REQUESTS - sum(a['engines'] != ['brave'] for a in attempts)
@@ -462,8 +531,12 @@ class Research:
                 entry['reason'] = reason
             attempts.append(entry)
             async with semaphore:
+                # With time_range set, SearXNG skips an engine that lacks it.
+                ranged_window = window if window and all(e in ranged for e in engines) else None
+                if ranged_window:
+                    entry['time_range'] = ranged_window
                 try:
-                    value, hit = await self.searx(engines, q, site)
+                    value, hit = await self.searx(engines, q, site, ranged_window)
                 except ResearchError as error:
                     entry.update(status=str(error).split(':')[0], results=0)
                     failures.extend({'engine': e, 'status': entry['status']} for e in engines)
@@ -473,17 +546,24 @@ class Research:
             if value['unresponsive']:
                 entry['failed'] = {e: reasons.get(e, 'unresponsive') for e in value['unresponsive']}
             before = len(records)
-            collect(index, engines, [site] if site else sites, value['results'], engines[0])
+            answered = [e for e in engines if e not in value['unresponsive']]
+            honoured = collect(index, answered, [site] if site else sites, value['results'],
+                               answered if ranged_window else ())
+            if honoured:
+                entry['since'] = honoured
             entry.update(status='ok', results=len(value['results']), new_sources=len(records) - before, cache_hit=hit,
-                         answered=bool(set(engines) - set(value['unresponsive'])))
+                         answered=bool(answered))
             return len(value['results'])
 
         async def run_brave(q: str, site: str | None, reason: str) -> None:
             index = len(attempts)
             entry = {'engines': ['brave'], 'site': site, 'query_form': 'original', 'query': q + (f' site:{site}' if site else ''), 'reason': reason}
             attempts.append(entry)
+            freshness = f'{since}to{max(since, today.isoformat())}' if since else None
+            if freshness:
+                entry['freshness'] = freshness
             try:
-                items, hit = await self.brave_search(q, site, preset)
+                items, hit = await self.brave_search(q, site, preset, freshness)
             except ResearchError as error:
                 code = str(error).split(':')[0]
                 entry.update(status=code, results=0)
@@ -491,7 +571,9 @@ class Research:
                 return
             brave['cache_hits' if hit else 'used'] += 1
             before = len(records)
-            collect(index, ['brave'], [site] if site else sites, items, 'brave')
+            honoured = collect(index, ['brave'], [site] if site else sites, items, ['brave'])
+            if honoured:
+                entry['since'] = honoured
             entry.update(status='ok', results=len(items), new_sources=len(records) - before, cache_hit=hit,
                          answered=True)
 
@@ -545,8 +627,10 @@ class Research:
                                 + remedy)
         if not sources:
             down = '; '.join(sorted({f"{f['engine']}: {f['status']}" for f in failures}))
+            older = sum(a.get('since', {}).get('dropped_older', 0) for a in attempts)
             raise ResearchError('NO_EVIDENCE: no attributed results matched'
                                 + (f' and some providers failed ({down})' if down else '')
+                                + (f'; {older} results dated before {since} were dropped' if older else '')
                                 + '; reformulate with distinctive '
                                 'keywords, narrow with sites, or try another preset'
                                 + ('; for broader coverage, ' + BRAVE_SETUP if not self.brave.configured else ''))
@@ -571,6 +655,25 @@ class Research:
                   'warnings': sorted(set(warnings)),
                   'cache_hit': bool(attempts) and all(a.get('cache_hit') for a in attempts),
                   'retrieved_at': time.time(), 'brave': self.brave_report(brave, coverage['thin'])}
+        result['since'] = None
+        if since:
+            modes = [a['since']['engines'] for a in attempts if 'since' in a]
+            by_mode = {mode: sorted({e for m in modes for e, v in m.items() if v == mode})
+                       for mode in ('native', 'post_filtered', 'unsupported')}
+            # An engine that dated results in any attempt is not unsupported.
+            by_mode['unsupported'] = [e for e in by_mode['unsupported']
+                                      if e not in by_mode['native'] + by_mode['post_filtered']]
+            unverified = sum(not s['date_filtered'] for s in sources)
+            coverage['date_filtered'] = len(sources) - unverified
+            result['since'] = {'date': since, **by_mode,
+                               'dropped_older': sum(a['since']['dropped_older'] for a in attempts if 'since' in a),
+                               'unverified_sources': unverified}
+            if unverified or by_mode['unsupported']:
+                result['warnings'].append(
+                    f'SINCE_NOT_APPLIED: {unverified} of {len(sources)} sources have date_filtered false '
+                    f'(no engine date filter and no publication date) and may predate {since}'
+                    + ('; engines that applied no filter and returned no dates: ' + ', '.join(by_mode['unsupported'])
+                       if by_mode['unsupported'] else ''))
         if coverage['thin']:
             result['next_steps'] = ['reformulate with 2-4 distinctive keywords',
                                     'narrow with sites for specific communities or documentation hosts']

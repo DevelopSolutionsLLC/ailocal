@@ -2,6 +2,12 @@
 
 Release policy and the meaning of each bump: [docs/maintenance.md](docs/maintenance.md#releasing).
 
+## v0.17.4 (unreleased)
+
+### Added
+
+- Research `search` takes an optional `since` date, `YYYY-MM-DD`, and returns results published on or after it (#216). Every source now carries `published` (the engine's date, or null) and `date_filtered`. Hacker News and Discourse filter through SearXNG's `time_range`, Brave through `freshness` when Brave already runs, and Keenable's dates are checked after the search; a result dated earlier is dropped, and an undated one is kept with `date_filtered: false`. mwmbl has no date filter and returns no dates, so the response's `since` object and a `SINCE_NOT_APPLIED` warning name what was not checked. `since` never causes a Brave request. Decision 024 records the design. Start a new client session to load the argument.
+
 ## v0.17.3 (2026-12-16, patch) — serve a supplied LAN certificate
 
 ### Added

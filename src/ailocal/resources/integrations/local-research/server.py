@@ -96,8 +96,8 @@ def build_mcp(config: Config) -> Any:
               annotations=ToolAnnotations(read_only_hint=True, destructive_hint=False, open_world_hint=True),
               meta={'anthropic/alwaysLoad': True, 'anthropic/searchHint': 'web search, online research, forum discussions, documentation, open-source projects, academic papers'})
     async def search(query: str, sites: list[str] | None = None, preset: str | None = None,
-                     use_brave: bool | None = None) -> dict[str, Any]:
-        return await invoke(research.search, query, sites, preset, use_brave)
+                     use_brave: bool | None = None, since: str | None = None) -> dict[str, Any]:
+        return await invoke(research.search, query, sites, preset, use_brave, since)
 
     if config.enable_answer:
         @app.tool(name='answer', description=ANSWER_DESCRIPTION,

@@ -29,6 +29,16 @@ Search with the tool named exactly `mcp__research__search`. It is loaded at sess
 3. When coverage is thin or off-topic, tighten the terms, scope `sites` to the communities or documentation hosts that matter (for example `security.stackexchange.com`), or change preset.
 4. Stop when the sources answer the question or refinement stops adding coverage.
 
+## Results since a date
+
+Set `since` to `YYYY-MM-DD` when only results published on or after a date count, such as reports posted after a release. Each source carries `published` (the engine's date, or null) and `date_filtered`.
+
+- `date_filtered: true`: the engine filtered by date or the source's date is on or after `since`.
+- `date_filtered: false`: no engine filter and no known date. The source may be older; say so when a conclusion rests on it.
+- The response's `since` object lists the engines that filtered natively (Hacker News, Discourse, Brave), were post-filtered on the dates they returned (Keenable), or could do neither (mwmbl), and counts the older results dropped. A `SINCE_NOT_APPLIED` warning means some sources were not checked.
+
+`since` never causes a Brave request; it narrows one that runs anyway.
+
 ## Brave
 
 Brave Search is metered, and the server spends it only within the operator's budget. Leave `use_brave` unset by default. Set it to `true` when relevance clearly needs Brave from the first request, and to `false` when the user asks to avoid spending. Do not ask the user before searching.
