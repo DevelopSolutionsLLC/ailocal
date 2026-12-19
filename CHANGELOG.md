@@ -2,7 +2,7 @@
 
 Release policy and the meaning of each bump: [docs/maintenance.md](docs/maintenance.md#releasing).
 
-## v0.17.4 (unreleased)
+## v0.17.4 (2026-12-19, patch) — research `since` date
 
 ### Added
 
