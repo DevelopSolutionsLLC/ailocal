@@ -250,8 +250,12 @@ class Brave:
     def configured(self) -> bool:
         return bool(self.key)
 
-    async def search(self, query: str, result_filter: str = 'web') -> list[dict]:
-        """Make one reserved, metered request; refusals raise ResearchError."""
+    async def search(self, query: str, result_filter: str = 'web',
+                     freshness: str | None = None) -> list[dict]:
+        """Make one reserved, metered request; refusals raise ResearchError.
+
+        `freshness` is Brave's page-age filter, e.g. 2026-12-08to2026-12-19.
+        """
         if not self.key:
             raise ResearchError('BRAVE_NOT_CONFIGURED')
         if self.session_used >= self.session_cap:
@@ -264,7 +268,8 @@ class Brave:
         if grant.refusal:
             raise ResearchError(grant.refusal)
         self.session_used += 1
-        args = urlencode({'q': query, 'count': 10, 'result_filter': result_filter, 'text_decorations': 0})
+        args = urlencode({'q': query, 'count': 10, 'result_filter': result_filter, 'text_decorations': 0,
+                          **({'freshness': freshness} if freshness else {})})
         try:
             status, headers, body = await request(self.endpoint + '?' + args, timeout=REQUEST_TIMEOUT,
                                                   headers={'X-Subscription-Token': self.key,
@@ -292,5 +297,6 @@ class Brave:
                 if isinstance(item, dict):
                     forum = (item.get('data') or {}).get('forum_name') if kind == 'discussions' else None
                     results.append({'url': item.get('url', ''), 'title': item.get('title', ''),
-                                    'content': item.get('description', ''), 'kind': kind, 'forum': forum})
+                                    'content': item.get('description', ''), 'kind': kind, 'forum': forum,
+                                    'publishedDate': item.get('page_age')})
         return results

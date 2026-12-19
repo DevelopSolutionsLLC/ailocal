@@ -215,3 +215,17 @@ Accepted 2026-12-16 (#178).
 **Rejected.** Keeping Mojeek and recording the terms as accepted: the terms forbid exactly this use. Mojeek's paid Search API as a keyed provider beside Brave: SearXNG's engine has no API mode, so it needs its own client, allowance and ledger, about the size of `brave.py`, for a second paid fallback.
 
 **Revisit if** a keyless engine that honours `site:` permits automated access, or SearXNG's Mojeek engine gains API-key support (searxng/searxng#6681).
+
+## 024 A research date floor is applied per engine and reported
+
+Accepted 2026-12-19 (#216).
+
+**Context.** A caller reviewing reports posted after an event, such as a firmware release, needs results from a date onward. `search` had no date argument and sources carried no date, so callers estimated dates from snippets. The engines differ (documentation read 2026-12-19). [Hacker News' Algolia API](https://hn.algolia.com/api) filters with `numericFilters=created_at_i>…` and returns `created_at`, but SearXNG 2026.12.1's `hackernews` engine exposes only `time_range` (`day`, `week`, `month`, `year`, counted back from now). [Brave](https://api-dashboard.search.brave.com/api-reference/web/search/get) takes `freshness=YYYY-MM-DDtoYYYY-MM-DD` and returns `page_age`. [Keenable's API](https://docs.keenable.ai/api-reference/openapi.json) takes `published_after` and returns `published_at`, but SearXNG's `keenable` engine sends only `query` and `mode`, so the date reaches ailocal and the filter does not. [mwmbl's API](https://api.mwmbl.org/api/v1/openapi.json) takes only `s` and returns `url`, `title`, `extract` and `source`.
+
+**Decision.** `search` takes `since` (`YYYY-MM-DD`, refused as `INVALID_SINCE` otherwise). An engine SearXNG reports with `time_range_support` receives the narrowest `time_range` that reaches the date; Brave receives `freshness` from `since` to today, only on a request the Brave policy of 014 already makes. Every result with a date is then compared with `since` as a UTC day and dropped when older, whichever engine returned it. A result with no date is kept. Sources carry `published` and `date_filtered`; each attempt and the response say per engine `native`, `post_filtered` or `unsupported`, and `SINCE_NOT_APPLIED` warns when any source was not checked.
+
+**Consequences.** With a `time_range`, SearXNG's Hacker News engine orders its 30 hits by date, not relevance; a window wider than the date loses none, because the newest come first and the date check drops the rest. A date more than 364 days back sends no `time_range` and relies on returned dates. Keenable's undated pages are kept unverified, where its own `published_after` would leave them out. With `since`, keyless coverage is thinner, so an unset `use_brave` reaches Brave more often, within the same budget. `since` joins the cache key and the repeated-call signature.
+
+**Rejected.** Calling Hacker News or Keenable directly for an exact filter: a second client and failure path beside SearXNG for each. Mounting a patched SearXNG engine: forks upstream (014). Dropping undated results: hides pages that may match, and the caller cannot tell absence from omission. Turning Brave on when `since` is set: spends a metered provider the caller did not ask for.
+
+**Revisit if** SearXNG's `keenable` engine passes a publication bound, its `hackernews` engine accepts an absolute date, or mwmbl returns dates.
