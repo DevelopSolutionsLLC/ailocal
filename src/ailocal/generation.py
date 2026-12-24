@@ -522,14 +522,17 @@ SLOT_ENV = {
 
 
 def gen_slot_block(models: dict[str, dict], clients: dict) -> str:
+    claude = clients.get("claude") or {}
     lines = [CS_BEGIN, "  slots=("]
-    for slot, cap in (clients.get("claude") or {}).get("slots", {}).items():
+    for slot, cap in claude.get("slots", {}).items():
         var = SLOT_ENV.get(slot)
         if not var:
             warn(f"unknown claude slot '{slot}' — no ANTHROPIC_DEFAULT_* var; skipping")
             continue
         lines.append(f'    {var}="{mn(resolve(cap, models))}"')
-    lines += ["  )", CS_END]
+    limits = _geom(models[resolve(claude.get("launch_default", next(iter(models))), models)])
+    lines += ["  )", "  limits=(", f'    CLAUDE_CODE_MAX_CONTEXT_TOKENS="{limits["context_input"]}"',
+              f'    CLAUDE_CODE_MAX_OUTPUT_TOKENS="{limits["max_output"]}"', "  )", CS_END]
     return "\n".join(lines) + "\n"
 
 

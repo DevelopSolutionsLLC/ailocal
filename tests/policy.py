@@ -150,6 +150,12 @@ def generated() -> None:
         role = P.resolve_role(tier, launch, RESOURCES)
         got[tier] = (cenv.get("CLAUDE_CODE_MAX_OUTPUT_TOKENS"), cenv.get("CLAUDE_CODE_MAX_CONTEXT_TOKENS"))
         want[tier] = (str(role["max_output"]), str(role["context_input"]))
+        shell = (g["root"] / "clients/configure.zsh").read_text()
+        # --restricted ignores settings.json, so the launcher has both (#229).
+        output, context = want[tier]
+        if not (f'CLAUDE_CODE_MAX_OUTPUT_TOKENS="{output}"' in shell
+                and f'CLAUDE_CODE_MAX_CONTEXT_TOKENS="{context}"' in shell):
+            got[tier] = "configure.zsh lacks the limits"
     models, clients = G.load_models_yaml(RESOURCES / "profiles/64gb.toml"), G.load_clients_yaml()
     models[launch] = {k: v for k, v in models[launch].items() if k != "max_output"}
     try:

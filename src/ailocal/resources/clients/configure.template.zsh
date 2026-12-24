@@ -39,13 +39,18 @@ claude-local() {
   # profiles/clients.toml `claude.slots`. An array, so markers can sit inside.
   # ENABLE_TOOL_SEARCH=true: Claude Code turns deferral off for non-first-party
   # URLs; forcing it cut tool schema 63% (needs LiteLLM ≥ 1.98).
-  local -a slots
+  # limits repeat settings.json: `claude --restricted` ignores that file (#229).
+  local -a slots limits
   # >>> BEGIN GENERATED claude slots — do not edit <<<
   slots=(
     ANTHROPIC_DEFAULT_OPUS_MODEL="ailocal-primary"
     ANTHROPIC_DEFAULT_SONNET_MODEL="ailocal-primary"
     ANTHROPIC_DEFAULT_HAIKU_MODEL="ailocal-fast"
     ANTHROPIC_DEFAULT_FABLE_MODEL="ailocal-primary"
+  )
+  limits=(
+    CLAUDE_CODE_MAX_CONTEXT_TOKENS="81920"
+    CLAUDE_CODE_MAX_OUTPUT_TOKENS="16384"
   )
   # >>> END GENERATED claude slots <<<
 
@@ -100,6 +105,7 @@ claude-local() {
   (
     # With no arguments `export` prints every variable, the key included.
     (( ${#slots} )) && export "${slots[@]}"
+    (( ${#limits} )) && export "${limits[@]}"
     export CLAUDE_CONFIG_DIR="$cfg/claude" ANTHROPIC_BASE_URL="$base"
     export ANTHROPIC_API_KEY="$key" LOCAL_AGENT_CALLER=local
     export CLAUDE_CODE_DISABLE_1M_CONTEXT=1 ENABLE_TOOL_SEARCH="${AILOCAL_TOOL_SEARCH:-true}"
