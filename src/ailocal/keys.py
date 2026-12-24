@@ -5,7 +5,7 @@ import getpass
 import re
 import sys
 
-from . import environment
+from . import environment, primitives
 from .report import bad, dim, ok, step
 
 USAGE = "usage: ailocal key set   (reads the key on stdin; never printed)"
@@ -22,6 +22,16 @@ def _read() -> str:
     return sys.stdin.readline().strip()
 
 
+def _status(key: str) -> int:
+    """Return the proxy's answer to a keyed request; liveliness needs no key."""
+    from . import runtime
+    try:
+        return primitives.fetch(f"{runtime.proxy_url()}/v1/models",
+                                headers={"Authorization": f"Bearer {key}"}, timeout=5)[0]
+    except primitives.Unreachable:
+        return 0
+
+
 def cmd_set() -> int:
     """Store the key read on stdin as the master key and restart the proxy.
 
@@ -36,7 +46,8 @@ def cmd_set() -> int:
         bad("KEY_INVALID: expected sk- followed by 32 to 200 letters, digits, - or _; "
             "nothing was changed")
         return 1
-    if environment.parse(environment.generated_file()).get(NAME) == key:
+    previous = environment.parse(environment.generated_file()).get(NAME)
+    if previous == key:
         ok("the proxy already uses this key; nothing changed")
         return 0
     environment.set_generated(NAME, key)
@@ -48,7 +59,13 @@ def cmd_set() -> int:
         if not runtime.wait_ready(30):
             bad("LiteLLM did not become ready after 90s; check: docker logs ailocal-litellm")
             return 1
-        ok("the proxy accepts the new key; the old one is refused")
+        if not primitives.wait_until(lambda: _status(key) == 200, 10, 1):
+            bad("KEY_NOT_ACTIVE: the proxy does not accept the new key; check: docker logs ailocal-litellm")
+            return 1
+        if previous and _status(previous) != 401:
+            bad("KEY_STILL_VALID: the proxy does not refuse the previous key; run `ailocal start`")
+            return 1
+        ok("the proxy accepts the new key" + ("; the old one is refused" if previous else ""))
     else:
         dim("the proxy is not running; the key applies on the next ailocal start")
     dim("VS Code keeps a pasted copy: Manage Language Models → ailocal → paste the new key")

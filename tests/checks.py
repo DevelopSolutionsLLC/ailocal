@@ -51,10 +51,26 @@ def services() -> None:
             r = S.check_searxng_external()
         external[label] = (r.status, "keenable (" in r.summary)
     want = {"every engine answers": (PASS, False), "one refused": (WARN, True), "one silent": (WARN, True)}
-    check(verdicts == [(FAIL, "ailocal start")] * 2 and external == want,
-          "a detached config mount fails and points at `ailocal start`, and the external search "
-          "names a refused or silent engine beside the ones that answered (#151)",
-          repr((verdicts, external)))
+
+    # #223: the probe must fail on any answer that is not the guard's own.
+    guarded = []
+    for message in ("request field custom_llm_provider is not accepted: fixed", "Invalid model name passed in"):
+        with patch.object(S, "http_json", return_value={"error": {"message": message}}):
+            guarded.append(S.check_request_guard("sk-test").status)
+    released = {}
+    for label, loaded, answer in (("absent before", set(), "smoke-ok"), ("already loaded", {"m:1"}, "smoke-ok"),
+                                  ("failed", set(), "")):
+        with patch.object(S, "ollama_loaded", return_value=loaded), \
+                patch.object(S, "http_json", return_value={"choices": [{"message": {"content": answer}}]}) as calls:
+            status = S.check_generation("sk-test", "ailocal-fast", "m:1").status
+        released[label] = (status, [c.kwargs["payload"] for c in calls.call_args_list if "/api/" in c.args[0]])
+    check(verdicts == [(FAIL, "ailocal start")] * 2 and external == want and guarded == [PASS, FAIL]
+          and released == {"absent before": (PASS, [{"model": "m:1", "keep_alive": 0}]),
+                           "already loaded": (PASS, []), "failed": (FAIL, [])},
+          "a detached config mount fails and points at `ailocal start`, the external search names a "
+          "refused or silent engine beside the ones that answered (#151), an unguarded proxy fails, and "
+          "only a model the check loaded is released (#223)",
+          repr((verdicts, external, guarded, released)))
 
     # #126: only the TLS sidecar leaves loopback, and only serving verified TLS.
     def listener(context: ssl.SSLContext | None) -> int:
