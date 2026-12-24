@@ -76,7 +76,9 @@ def _check(argv: list[str]) -> int:
         runtime.append(S.check_selected_ollama_runtime())
     runtime += S.check_aliases(token, aliases)
     runtime += S.check_geometry(token, geometry)
-    runtime += [S.check_generation(token, "ailocal-" + P.effective_capability("fast")),
+    fast = P.effective_capability("fast")
+    runtime += [S.check_request_guard(token),
+                S.check_generation(token, "ailocal-" + fast, P.effective_role(fast)["model"]),
                 S.check_context_window(token),
                 S.check_searxng(),
                 S.check_searxng_query(), S.check_brave_key_configured(),

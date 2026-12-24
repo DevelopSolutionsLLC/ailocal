@@ -413,8 +413,40 @@ def check_selected_ollama_runtime() -> CheckResult:
                            remediation="ailocal install")
 
 
-def check_generation(token: str, alias: str) -> CheckResult:
-    """Check one bounded response on `alias`; the only call loading a model."""
+def check_request_guard(token: str) -> CheckResult:
+    """Check the running proxy refuses a request body that names a route (#208).
+
+    The alias does not exist, so an unguarded proxy fails without a model call.
+    """
+    try:
+        doc = http_json(f"{PROXY}/v1/chat/completions", token=token, payload={
+            "model": "ailocal-guard-probe", "custom_llm_provider": "ailocal-guard-probe", "messages": []})
+    except Unreachable as exc:
+        return CheckResult("request-guard", FAIL, "request-guard probe did not complete", str(exc))
+    if "request field custom_llm_provider is not accepted" in json.dumps(doc):
+        return CheckResult("request-guard", PASS, "request guard ENFORCED (routing field refused)")
+    return CheckResult("request-guard", FAIL, "request guard NOT enforced: a key holder can redirect a route",
+                       json.dumps(doc)[:200], "ailocal start")
+
+
+def check_generation(token: str, alias: str, model: str) -> CheckResult:
+    """Check one bounded response on `alias`, then restore memory.
+
+    The only call that loads `model`; left alone, it stays resident for the
+    role's keep-alive. A client that starts using it meanwhile reloads it.
+    """
+    resident = model in ollama_loaded()
+    result = _generation(token, alias)
+    if not resident and model in ollama_loaded():
+        try:
+            http_json(f"{OLLAMA}/api/generate", payload={"model": model, "keep_alive": 0})
+        except Unreachable as exc:
+            return CheckResult("generation", FAIL if result.status is FAIL else WARN,
+                               f"{result.summary}; {model} was not released", str(exc), f"ollama stop {model}")
+    return result
+
+
+def _generation(token: str, alias: str) -> CheckResult:
     try:
         doc = http_json(f"{PROXY}/v1/chat/completions", token=token, payload={
             "model": alias, "temperature": 0,

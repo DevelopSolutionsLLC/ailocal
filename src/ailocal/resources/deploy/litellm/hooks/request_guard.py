@@ -4,8 +4,8 @@ LiteLLM 1.113.0 merges body fields over a deployment's parameters, so a key
 holder could send `custom_llm_provider: "sap"` with a JSON `api_key` and make
 the proxy POST to any URL it names and return the reply (GHSA-xxg4-3v2c-w2vc,
 #208). No ailocal client sends either field: every route is `ollama_chat/*`
-with no key. Remove with the promotion of LiteLLM 1.114.0, which rejects a JSON
-`api_key` itself.
+with no key. Retain the guard until the upstream rejection is verified through
+every supported client path.
 """
 from __future__ import annotations
 
