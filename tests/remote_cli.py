@@ -118,12 +118,19 @@ def main() -> None:
             suite.check(code == 7 and launch.call_args.args == ("codex", ["exec", "--help", "--dry-run"]),
                         "launch dispatch preserves client exit status and arguments")
             (wrappers / "opencode-local").write_text("user edit\n")
+            record = marker.read_bytes()
+            marker.unlink()
+            unusable = [cli.main(["check"]), "repeat client-only setup" in output.getvalue()]
+            marker.write_bytes(record)
+            marker.chmod(0o600)
             removed = cli.main(["teardown"])
+            unusable += [cli.main(["launch", "opencode"]), "ACTIVE_PROFILE_MISSING" in output.getvalue()]
             broken = broken_teardown(root)
             suite.check(removed == 0 and not marker.parent.exists() and (wrappers / "opencode-local").is_file()
                         and not (wrappers / "codex-local").exists() and not (wrappers / "claude-local").exists()
-                        and all(broken.values()),
-                        "teardown clears the credential even without a readable record, and keeps edits", repr(broken))
+                        and all(broken.values()) and unusable == [1, True, 1, True],
+                        "teardown clears the credential even without a readable record, and keeps edits; a missing "
+                        "record or profile is named, not a traceback", f"{broken} {unusable}")
         if "sk-fixture" in output.getvalue():
             raise AssertionError("fixture credential was printed")
     sys.exit(suite.report())

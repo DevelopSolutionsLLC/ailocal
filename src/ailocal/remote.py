@@ -128,13 +128,17 @@ def read_record(path: Path) -> dict[str, Any]:
     """Read an endpoint-bound connection from a private regular file."""
     path = Path(path)
     private_directory(path.parent)
-    with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as stream:
+    problem = f"{path} is not a valid connection record; run `ailocal teardown`, then repeat client-only setup"
+    try:
+        descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except FileNotFoundError:
+        raise ValueError(problem) from None
+    with os.fdopen(descriptor, "rb") as stream:
         info = os.fstat(stream.fileno())
         if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid()
                 or info.st_mode & 0o077 or info.st_size > 16384):
             raise ValueError(f"{path} must be a file private to you (mode 0600)")
         text = stream.read()
-    problem = f"{path} is not a valid connection record; run `ailocal teardown`, then repeat client-only setup"
     data = _parse_json(text, problem)
     if (not isinstance(data, dict) or type(data.get("version")) is not int or data["version"] != 1
             or not isinstance(data.get("origin"), str) or not isinstance(data.get("key"), str)

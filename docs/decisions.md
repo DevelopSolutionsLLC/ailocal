@@ -232,7 +232,7 @@ Accepted 2026-12-19 (#216).
 
 ## 025 Client-only connections use the existing gateway
 
-Proposed 2026-12-20 (#220).
+Accepted 2026-12-24 (#220).
 
 **Context.** A client Mac can reach an existing LiteLLM gateway over HTTPS without having Docker, Ollama, model weights or a local proxy. Full-install generation and lifecycle operations assume those services and must not run on a client-only machine.
 

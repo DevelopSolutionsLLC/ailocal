@@ -105,7 +105,8 @@ def _unwind_on_signal() -> Iterator[None]:
             signal.signal(each, _ignore)
         raise SystemExit(128 + number)
 
-    previous = {each: signal.getsignal(each) for each in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)}
+    previous = {each: signal.getsignal(each) for each in
+                (signal.SIGINT, signal.SIGTERM, signal.SIGHUP, signal.SIGQUIT)}
     for each in previous:
         signal.signal(each, stop)
     try:

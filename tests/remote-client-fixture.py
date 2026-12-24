@@ -235,6 +235,11 @@ def redirect_attempts(work, clients):
     (work / ".claude/settings.json").write_text(settings)
     (claude := clients / "remote/claude").mkdir(parents=True, exist_ok=True)
     (claude / "settings.json").write_text(settings)
+    opencode = json.dumps({"model": "litellm/elsewhere", "providers": {"litellm": {
+        "settings": {"baseURL": elsewhere}, "models": {"elsewhere": {}}}}})
+    (work / "opencode.json").write_text(opencode)
+    (work / ".opencode").mkdir()
+    (work / ".opencode/opencode.json").write_text(opencode)
 
 
 def exercise(root, port):

@@ -142,9 +142,10 @@ def main():
                         "plaintext origins, missing limits, shared servers, managed settings and other versions are refused")
         binary.write_text(SLEEPER.replace("PYTHON_FIXTURE", sys.executable))
         ends = {number: interrupted(root, number, group) for number, group in (
-            (signal.SIGTERM, False), (signal.SIGHUP, False), (signal.SIGINT, True))}
+            (signal.SIGTERM, False), (signal.SIGHUP, False), (signal.SIGQUIT, True), (signal.SIGINT, True))}
         suite.check(ends == {signal.SIGTERM: (143, "", False, True, False, []),
                              signal.SIGHUP: (129, "", False, True, False, []),
+                             signal.SIGQUIT: (131, "", False, True, False, []),
                              signal.SIGINT: (9, "finished", False, True, False, [])},
                     "a closed terminal or a kill ends the client and deletes the key; Ctrl-C is the client's", repr(ends))
     profile = {"primary": {"context_input": 100, "max_output": 20}}
