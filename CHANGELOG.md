@@ -2,6 +2,13 @@
 
 Release policy and the meaning of each bump: [docs/maintenance.md](docs/maintenance.md#releasing).
 
+## v0.18.1 (unreleased, patch) — supporting tools
+
+### Added
+
+- `ailocal check` and `ailocal start` name the supporting tools to upgrade, with the command for each (#234): a stock Ollama below 0.40.24, which links an x/net affected by GO-2026-7051, and an OpenCode other than the required 2.6.1. An upgrade of ailocal changes neither, and a Mac on Ollama 0.40.22 passed `ailocal check` without a word. `ailocal update` gives the command when the running stock Ollama is older than that minimum or the release policy's candidate.
+- `ailocal check` says when `~/.zshrc` does not load the launchers (#234). It reported each client as configured although `claude-local`, `codex-local` and `opencode-local` did not exist in a shell.
+
 ## v0.18.0 (2026-12-24, minor) — client-only connections and OpenCode
 
 ### Security

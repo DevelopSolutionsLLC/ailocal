@@ -66,6 +66,36 @@ def config(origin: str, models: dict[str, dict[str, Any]]) -> dict[str, Any]:
     }
 
 
+def _binary() -> str | None:
+    # opencode2 lets the required release sit beside a user's own opencode.
+    return shutil.which("opencode2") or shutil.which("opencode")
+
+
+def _private_roots(root: Path) -> dict[str, str]:
+    return {f"XDG_{name}_HOME": str(root / name.lower()) for name in ("CONFIG", "CACHE", "DATA", "STATE")}
+
+
+def _version(binary: str, env: dict[str, str], cwd: Path) -> str:
+    result = subprocess.run([binary, "--version"], env=env, capture_output=True, text=True,
+                            errors="replace", timeout=10, cwd=cwd)
+    return "" if result.returncode else result.stdout.strip().removeprefix("opencode v")
+
+
+def installed_version() -> str | None:
+    """Return the release `opencode-local` would run, "" if unknown, or None.
+
+    `opencode --version` creates its data directories, so it gets private ones.
+    """
+    binary = _binary()
+    if not binary:
+        return None
+    with tempfile.TemporaryDirectory(prefix="ailocal-opencode-") as folder:
+        try:
+            return _version(binary, {**os.environ, **_private_roots(Path(folder))}, Path(folder))
+        except (OSError, subprocess.SubprocessError):
+            return ""
+
+
 def _managed_paths() -> tuple[Path, ...]:
     """Managed settings outrank inline configuration even in standalone mode."""
     if sys.platform != "darwin":
@@ -156,23 +186,21 @@ def launch(origin: str, key: str, models: dict[str, dict[str, Any]], argv: list[
         except FileNotFoundError:
             continue
         raise ValueError("managed OpenCode configuration may override the gateway")
-    binary = shutil.which("opencode2") or shutil.which("opencode")
+    binary = _binary()
     if not binary:
         raise ValueError(f"install @opencode/cli@{VERSION} to use OpenCode")
     with _unwind_on_signal(), tempfile.TemporaryDirectory(prefix="ailocal-opencode-") as folder:
         root = Path(folder)
         env = client_environment()
-        for name in ("CONFIG", "CACHE", "DATA", "STATE"):
-            env[f"XDG_{name}_HOME"] = str(root / name.lower())
+        env.update(_private_roots(root))
         env.update(OPENCODE_CONFIG_DIR=str(root / "config" / "opencode"),
                    OPENCODE_CONFIG_PROJECT_DISABLE="1", OPENCODE_DISABLE_CLAUDE_CODE="1",
                    OPENCODE_DISABLE_MODELS_FETCH="1", OPENCODE_CONFIG_CONTENT=json.dumps(document))
         try:
-            version = subprocess.run([binary, "--version"], env=env, capture_output=True,
-                                     timeout=10, cwd=root)
+            found = _version(binary, env, root)
         except subprocess.TimeoutExpired:
             raise ValueError("OpenCode version check timed out") from None
-        if version.returncode or version.stdout.strip() not in (VERSION.encode(), f"opencode v{VERSION}".encode()):
+        if found != VERSION:
             raise ValueError(f"OpenCode {VERSION} is required for verified isolation")
         credential = [{"id": "cred_" + uuid.uuid4().hex, "integrationID": "litellm", "label": "ailocal",
                        "active": True, "value": {"type": "key", "key": key, "metadata": {"baseURL": origin}}}]
