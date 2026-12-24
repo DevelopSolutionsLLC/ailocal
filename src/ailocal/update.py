@@ -62,18 +62,21 @@ def position(declared: str, releases: list[str]) -> int | None:
 
 
 def advisory_fixes(pin: audit.Pin) -> tuple[list[str], str]:
-    """Return (advisory fix versions for `pin`, a note if unreadable).
+    """Return (advisory fixes `pin` lacks, a note if unreadable).
 
-    These admit a release younger than seven days.
+    These admit a release younger than seven days. An advisory with an open
+    range matches every version, so a fix `pin` already has must not count.
     """
-    from . import audit
+    from . import audit, version_policy as vp
     try:
         r = audit.check(pin)
     except Exception as e:  # noqa: BLE001 -- the reason is reported, the young release stays out
         return [], f"advisories could not be read ({type(e).__name__}); no release under seven days is admitted"
     if r.result == audit.UNVERIFIED:
         return [], "advisories could not be read; no release under seven days is admitted"
-    return sorted({f for a in r.advisories for f in a.get("fixed", []) if f}), ""
+    declared = vp.stable(pin.version) or "0"
+    return sorted({f for a in r.advisories for f in a.get("fixed", [])
+                   if f and not vp.fixes(declared, [f])}), ""
 
 
 def position_notes(c: Component, why: str = "") -> list[str]:
