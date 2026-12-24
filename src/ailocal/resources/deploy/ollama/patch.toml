@@ -4,13 +4,11 @@ base_version = "0.40.15"
 # Why the base is held older than the version policy's candidate: read by
 # `ailocal update`, which reports the base's N-position against upstream.
 hold = "the reviewed backport patches (18631, security, router, stop, qwen35-history) target this exact base; a newer base needs them re-applied and the native regression re-run before it can be selected"
-# [REAL] 2026-11-16: built by ollama_patch.prepare() in 44 s with go1.27.4
-# darwin/arm64 from this source and the pinned v0.40.15 release tarball (native
-# origin signed-release-archive; the cask was 0.40.16). All five patches applied
-# unchanged: every file they touch is identical in v0.40.14 and v0.40.15. The
+# [REAL] 2026-12-24: built by ollama_patch.prepare() in 38 s with go1.27.5
+# darwin/arm64 from this source and the pinned v0.40.15 release tarball. The
 # required SwitchGLU, mixed-precision router, stop and three Qwen3.5 history
-# regressions passed with no failures; 11 optional vendor tests skipped.
-version = "0.40.15-ailocal.18631.1"
+# regressions passed; govulncheck v1.11.0 in source mode found nothing.
+version = "0.40.15-ailocal.18631.2"
 source_commit = "02480ca2a47153e1f9c31cbe1e05536da97ce1ba"
 source_url = "https://codeload.github.com/ollama/ollama/tar.gz/02480ca2a47153e1f9c31cbe1e05536da97ce1ba"
 source_sha256 = "b9f5996f04445bee1509f6c08e827142d9e334dc9061b3642fd6c7705d71f5fa"
@@ -26,7 +24,7 @@ patch_file = "18631.patch"
 patch_sha256 = "aa49870955af7c7278592d1fcb83c48ae65b685f9d050c60daa7f257cc4e6a39"
 upstream_pr = "https://github.com/ollama/ollama/pull/18631"
 security_patch_file = "security.patch"
-security_patch_sha256 = "a250a96cfdd2fa703ed60b408041c51e31d5ad1725e18d779e85ed4a5d29b655"
+security_patch_sha256 = "c0cef7de1bb52a80ba6a92326ba774e0e1eae9737a2c8f1ce24129df01b32a6b"
 router_patch_file = "router.patch"
 router_patch_sha256 = "9a2ea86d3c3901c4a0bd2c464d1e5ac0eeeef2e8a69999d0f5f1bd1e872fe881"
 stop_patch_file = "stop.patch"
@@ -44,22 +42,17 @@ qwen35_patch_sha256 = "0b02b79201da852a53111a1a099d49ccabf1fb0b74b4c80227cede80d
 # https://huggingface.co/00cyre/Gemma-4-26B-A4B-it-Uncensored-MLX-4bit/blob/46ab84dbe20198a2ee5e66c3e69c039b8c60ad59/config.json
 
 # The golang.org/x graph of the build, read by `ailocal audit`. security.patch
-# raises x/net v0.61.0 -> v0.62.0 (2026-10-27), the first release outside
-# GO-2026-6860/6866; v0.40.15's go.mod and go.sum equal v0.40.14's. Neither
-# advisory reaches a 0.40.15 build (#127, 2026-11-16): govulncheck v1.9.0 source
-# mode lists them "required, not imported" on stock and not at all on patched;
-# the tree imports gabriel-vasile/mimetype v1.4.16, which requires nothing, and no
-# package imports golang.org/x/net/html (`go list -e -deps ./...`). The rest are
-# stock v0.40.15's (https://raw.githubusercontent.com/ollama/ollama/v0.40.15/go.mod),
-# listed so the audit covers them. x/crypto v0.58.0 stays inside GO-2026-5932
-# (x/crypto/openpgp), which no package imports, so it is not raised to v0.59.0.
-# go.sum in security.patch carries the sum.golang.org checksums for v0.62.0.
+# raises x/net v0.61.0 -> v0.64.0, the first release outside GO-2026-7051
+# (#199), and with it the crypto, sync, sys, term and text versions it requires.
+# The rest are stock v0.40.15's
+# (https://raw.githubusercontent.com/ollama/ollama/v0.40.15/go.mod), listed so
+# the audit covers them.
 [security_dependencies]
-"golang.org/x/net" = "v0.62.0"
+"golang.org/x/net" = "v0.64.0"
 "golang.org/x/image" = "v0.47.0"
-"golang.org/x/text" = "v0.43.0"
-"golang.org/x/crypto" = "v0.58.0"
-"golang.org/x/sys" = "v0.49.0"
-"golang.org/x/term" = "v0.47.0"
+"golang.org/x/text" = "v0.44.0"
+"golang.org/x/crypto" = "v0.60.0"
+"golang.org/x/sys" = "v0.50.0"
+"golang.org/x/term" = "v0.48.0"
 "golang.org/x/mod" = "v0.42.0"
-"golang.org/x/sync" = "v0.24.0"
+"golang.org/x/sync" = "v0.25.0"
