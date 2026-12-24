@@ -4,6 +4,11 @@ Release policy and the meaning of each bump: [docs/maintenance.md](docs/maintena
 
 ## v0.18.0 (unreleased, minor) — client-only connections and OpenCode
 
+### Security
+
+- The patched Ollama build links golang.org/x/net v0.64.0, outside GO-2026-7051 (#199). The build is `0.40.15-ailocal.18631.2`; if `AILOCAL_OLLAMA_PATCH` selects the patch, run `ailocal install` to rebuild it. Stock Ollama carries the fix from 0.40.24.
+- Pin LiteLLM 1.114.2 to fix published authentication and request-body advisories affecting 1.113.0 (#221). Run `ailocal start` after upgrading.
+
 ### Added
 
 - Add client-only setup for an existing authenticated HTTPS LiteLLM gateway and an optional private CA (#220). The key and model limits live in a private endpoint-bound record; no inference services are provisioned on the client. Codex and Claude Code use separate client roots, and OpenCode uses its native LiteLLM provider with a private server.
@@ -19,29 +24,13 @@ Release policy and the meaning of each bump: [docs/maintenance.md](docs/maintena
 
 ### Fixed
 
-- `claude-local` passes the profile's context and output limits in its environment as well as in `settings.json` (#229). `claude --restricted` ignores that file and assumed a 200,000-token window.
-- Resolve supplied certificate DNS names with macOS LibreSSL when `openssl x509 -ext` is unavailable.
-- Pass the local Claude alias-validation credential to curl on stdin instead of in process arguments.
-## Unreleased
-
-### Fixed
-
+- `ailocal update` and `ailocal check` hold LiteLLM releases to the seven-day age rule again (#222). GHSA-mpqq-3cc5-fgh2 has an open version range, so it matched every release, and its old fix 1.86.3 marked each newer one as a security release: v1.115.0 was proposed two days after publication. A fix the declared version already has no longer counts.
 - `ailocal check` probes the request guard in the running proxy and fails when it is not enforced (#223). The gate called the hook directly, so a proxy that never registered it passed.
 - `ailocal check` releases the model it loaded for its smoke request (#223). It stayed resident for the role's six-hour keep-alive, 21.5 GB on a 128 GB profile. A model that was already loaded stays, and a cold model is no longer a warning.
 - `ailocal key set` succeeds only when the proxy accepts the new key and refuses the previous one (#223). It reported both after an unauthenticated health request. Repeating a rotation that failed fails again instead of reporting the stored key as in use.
-## v0.17.5 (unreleased)
-
-### Security
-
-- Pin LiteLLM 1.114.2 to fix published authentication and request-body advisories affecting 1.113.0 (#221). Run `ailocal start` after upgrading.
-## Unreleased
-
-### Security
-
-- The patched Ollama build links golang.org/x/net v0.64.0, outside GO-2026-7051 (#199). The build is `0.40.15-ailocal.18631.2`; if `AILOCAL_OLLAMA_PATCH` selects the patch, run `ailocal install` to rebuild it. Stock Ollama carries the fix from 0.40.24.
-### Fixed
-
-- `ailocal update` and `ailocal check` hold LiteLLM releases to the seven-day age rule again (#222). GHSA-mpqq-3cc5-fgh2 has an open version range, so it matched every release, and its old fix 1.86.3 marked each newer one as a security release: v1.115.0 was proposed two days after publication. A fix the declared version already has no longer counts.
+- `claude-local` passes the profile's context and output limits in its environment as well as in `settings.json` (#229). `claude --restricted` ignores that file and assumed a 200,000-token window.
+- Resolve supplied certificate DNS names with macOS LibreSSL when `openssl x509 -ext` is unavailable.
+- Pass the local Claude alias-validation credential to curl on stdin instead of in process arguments.
 
 ## v0.17.4 (2026-12-19, patch) — research `since` date
 
