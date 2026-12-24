@@ -2,6 +2,12 @@
 
 How a request moves through the running system, what an install writes, and what is protected. The repository map, root ownership and engineering invariants are in [AGENTS.md](../AGENTS.md); the decisions behind this design are in [decisions.md](decisions.md).
 
+## Client-only connections
+
+Client-only mode keeps one private record, `state/remote/connection.json`: the gateway's HTTPS origin, its key, and the model limits it advertised at setup. A private CA is copied beside it as `ca.pem`. Setup and `ailocal check` verify the certificate and host name, refuse redirects and environment proxies, and read `/v1/models` and `/model/info`. This path provisions no inference service and makes no audit claim about the gateway.
+
+A launch reads the record and requests nothing. Codex gets its routing as `-c` overrides and Claude Code as environment variables plus `--settings`, both of which outrank project files and anything the client saved, so ailocal writes no configuration into their roots. Both replace the launcher process. OpenCode runs under the launcher, which deletes its temporary credential store when it ends. Every client keeps the caller's environment except provider routing, provider credentials, proxies and trust overrides. Client-only mode publishes no Cadence contract and leaves VS Code's provider untouched.
+
 ## Overview
 
 Ollama serves the models on the host GPU. LiteLLM fronts them on `127.0.0.1:4000` as an OpenAI- and Anthropic-compatible proxy exposing **capabilities** (`ailocal-primary`, `ailocal-fast`, `ailocal-cyber`, `ailocal-completion`), never model tags. `fast` is the primary with thinking off, declared only where the primary thinks; a client surface naming it on another tier resolves to `primary` through `policy.resolve_capability()` ([018](decisions.md#018-the-chat-roles-are-primary-and-an-optional-fast)). A hardware profile decides which model answers each capability, and every client configuration is generated from that one decision.

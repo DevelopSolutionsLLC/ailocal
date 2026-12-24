@@ -24,16 +24,21 @@ STUB = '#!/bin/sh\necho "$0"; env | sort; printf "arg:%s\\n" "$@"\n'
 def _box(key: bool) -> dict[str, str]:
     root = Path(tempfile.mkdtemp(prefix="ailocal-launch-"))
     (bin_ := root / "bin").mkdir()
-    for name in ("claude", "codex"):
+    for name in ("claude", "codex", "ailocal"):
         (bin_ / name).write_text(STUB)
         (bin_ / name).chmod(0o755)
     # The override check reads /v1/models; serve only ailocal-primary.
-    (bin_ / "curl").write_text('#!/bin/sh\necho \'{"data":[{"id":"ailocal-primary"}]}\'\n')
+    (bin_ / "curl").write_text('#!/bin/sh\n'
+                              'case "$*" in *sk-test*) exit 99;; esac\n'
+                              'IFS= read -r header\n'
+                              '[ "$header" = \'header = "Authorization: Bearer sk-test=with=equals"\' ] || exit 98\n'
+                              'echo \'{"data":[{"id":"ailocal-primary"}]}\'\n')
     (bin_ / "curl").chmod(0o755)
     (state := root / "state").mkdir()
     if key:
         (state / "env").write_text(f"OTHER=1\nLITELLM_MASTER_KEY={KEY}\n")
-    return {"HOME": str(root), "PATH": f"{bin_}:/usr/bin:/bin", "AILOCAL_STATE": str(state)}
+    return {"HOME": os.environ["HOME"], "XDG_CONFIG_HOME": str(root / "config"),
+            "PATH": f"{bin_}:/usr/bin:/bin", "AILOCAL_STATE": str(state)}
 
 
 def _zsh(script: str, env: dict[str, str]) -> subprocess.CompletedProcess:
@@ -49,17 +54,17 @@ def _vars(out: str) -> dict[str, str]:
 def environment() -> None:
     suite.section("each launcher hands its client the proxy, key and config")
     env = _box(key=True)
-    home = env["HOME"]
+    config = env["XDG_CONFIG_HOME"]
     claude = _zsh("claude-local a 'b c'", env)
     codex = _zsh("codex-local x", env)
     got_c, got_x = _vars(claude.stdout), _vars(codex.stdout)
     want_c = {"ANTHROPIC_BASE_URL": "http://127.0.0.1:4000", "ANTHROPIC_API_KEY": KEY,
-              "CLAUDE_CONFIG_DIR": f"{home}/.config/ailocal/claude",
+              "CLAUDE_CONFIG_DIR": f"{config}/ailocal/claude",
               "LOCAL_AGENT_CALLER": "local", "CLAUDE_CODE_DISABLE_1M_CONTEXT": "1",
               "ENABLE_TOOL_SEARCH": "true", "CLAUDE_CODE_DISABLE_WORKFLOWS": "1",
               "API_TIMEOUT_MS": "900000"}
     want_x = {"OPENAI_BASE_URL": "http://127.0.0.1:4000/v1", "OPENAI_API_KEY": KEY,
-              "CODEX_HOME": f"{home}/.config/ailocal/codex"}
+              "CODEX_HOME": f"{config}/ailocal/codex"}
     bad = {k: got_c.get(k) for k, v in want_c.items() if got_c.get(k) != v}
     bad |= {k: got_x.get(k) for k, v in want_x.items() if got_x.get(k) != v}
     slots = {k: v for k, v in got_c.items() if k.startswith("ANTHROPIC_DEFAULT_")}
@@ -70,9 +75,24 @@ def environment() -> None:
     if 'arg:mcp_servers.agent.env.LOCAL_AGENT_CALLER="local"' not in codex.stdout \
             or not codex.stdout.rstrip().endswith("arg:x"):
         bad["codex args"] = codex.stdout[-300:]
-    proxied = _vars(_zsh("claude-local", env | {"AILOCAL_PROXY": "http://h:9"}).stdout)
-    if proxied.get("ANTHROPIC_BASE_URL") != "http://h:9":
-        bad["AILOCAL_PROXY"] = proxied.get("ANTHROPIC_BASE_URL")
+    opencode = _zsh("opencode-local run 'hello world'", env)
+    if opencode.returncode or not opencode.stdout.rstrip().endswith(
+            "arg:launch\narg:opencode\narg:run\narg:hello world"):
+        bad["opencode args"] = opencode.stdout[-200:]
+    verified = _zsh("claude-local", env | {"AILOCAL_PRIMARY_ALIAS_OVERRIDE": "ailocal-primary"})
+    if verified.returncode:
+        bad["alias validation"] = verified.stderr
+    custom = env | {"AILOCAL_PROXY": "http://127.0.0.1:4999", "AILOCAL_LITELLM_PORT": "4999"}
+    local_c, local_x = _zsh("claude-local", custom), _zsh("codex-local", custom)
+    if _vars(local_c.stdout).get("ANTHROPIC_BASE_URL") != "http://127.0.0.1:4999":
+        bad["custom claude port"] = local_c.stderr
+    if 'arg:model_providers.ailocal.base_url="http://127.0.0.1:4999/v1"' not in local_x.stdout:
+        bad["custom codex port"] = local_x.stderr
+    for proxy in ("http://h:9", "http://127.0.0.1:4999"):
+        for launcher in ("claude-local", "codex-local"):
+            rejected = _zsh(launcher, env | {"AILOCAL_PROXY": proxy})
+            if rejected.returncode == 0 or "arg:" in rejected.stdout:
+                bad[f"unsafe {launcher}"] = rejected.stdout
     check(claude.returncode == codex.returncode == 0 and not bad,
           "claude-local and codex-local pass base URL, key, config dir, slots and args", repr(bad))
 
@@ -91,8 +111,19 @@ def failures() -> None:
     leak = _zsh('claude-local >/dev/null; codex-local >/dev/null\n'
                 'print -r -- "${key-unset}|${base-unset}|${state-unset}|${slots-unset}"', env)
     results["leak"] = leak.stdout.strip()
+    # The opt-in shell environment must also reject a network endpoint before
+    # reading the key, and preserve unrelated proxy exclusions.
+    source = REPO / "src/ailocal/resources/clients/env.sh"
+    script = f'source "{source}" >/dev/null; printf "%s|%s" "$OPENAI_BASE_URL" "$NO_PROXY"'
+    normal = subprocess.run(["bash", "-c", script], env=env | {"NO_PROXY": "internal.example"},
+                            capture_output=True, text=True, timeout=10)
+    rejected = subprocess.run(["bash", "-c", f'source "{source}"'],
+                              env=env | {"AILOCAL_PROXY": "http://example.test:4000"},
+                              capture_output=True, text=True, timeout=10)
+    results["shell environment"] = (normal.returncode, normal.stdout, rejected.returncode)
     want = {"claude-local": (1, True, False), "codex-local": (1, True, False),
-            "unserved override": (1, True, False), "leak": "unset|unset|unset|unset"}
+            "unserved override": (1, True, False), "leak": "unset|unset|unset|unset",
+            "shell environment": (0, "http://127.0.0.1:4000/v1|internal.example,127.0.0.1,localhost", 1)}
     check(results == want, "no key or an unserved alias exits 1 before the client runs, "
           "and no launcher variable reaches the caller", repr(results))
 

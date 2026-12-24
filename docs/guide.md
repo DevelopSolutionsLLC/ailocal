@@ -2,12 +2,39 @@
 
 Everything past the install in the [README](../README.md): what each client gets, VS Code, profiles, every `claude-local` variable, Homebrew pinning, removal, and troubleshooting. How it works inside is in [architecture.md](architecture.md).
 
+## Client-only mode
+
+The [README](../README.md#connect-to-an-existing-gateway) shows setup on an existing HTTPS gateway. This mode has its own state and client roots; it refuses to replace full-install state. To keep both modes on one Mac, set `AILOCAL_STATE` and `AILOCAL_CLIENTS` to separate absolute directories before setup. To return to the full installation in the current shell, restore those variables to their prior values. The full server, its certificates, and its master key are not copied or changed.
+
+Setup authenticates `/v1/models` and `/model/info`, requires an `ailocal-primary` chat alias with tool support, and stores the advertised limits with the endpoint and key. Launches use the stored limits; `ailocal check` compares them with the gateway and says when to repeat setup. The CA bundle is copied at setup, so moving or changing the original file has no effect until setup runs again with `--ca-file`. The gateway's operator owns certificate issuance and renewal.
+
+`ailocal clients codex claude opencode` creates launchers under `$AILOCAL_CLIENTS/remote/bin` and does not change shell startup files. Plain `codex`, `claude` and `opencode` keep their own profiles.
+
+| Launcher | Version | Arguments | Sessions and settings |
+|---|---|---|---|
+| `codex-local` | 0.177.4 or newer | all of Codex's | kept in `remote/codex` |
+| `claude-local` | 2.1.346 or newer | all of Claude Code's | kept in `remote/claude`; project `.claude/settings.json` files are not loaded |
+| `opencode-local` | exactly 2.6.1 | none, or `run 'prompt'` | temporary, deleted at exit |
+
+Every session starts on `ailocal-primary`; choose another model with `--model` or `/model`. Machine-managed Codex or Claude policy outranks the launcher, and OpenCode refuses to start where such policy exists.
+
+The launchers pass your environment on to the client and its tools, without `ANTHROPIC_*`, `CLAUDE*`, `OPENAI_*`, `CODEX_*`, `OPENCODE*`, `LITELLM_*` and `AILOCAL_*` variables, HTTP proxy settings, and certificate overrides such as `SSL_CERT_FILE` and `NODE_OPTIONS`. A tool that needs an HTTP proxy must be given one in its own configuration.
+
+The gateway key is kept out of the environment of the tools a client runs. It is not isolated from other programs running as you, which can read the connection record or OpenCode's temporary store. OpenCode's store is deleted when it exits, and when the launcher receives a hang-up or termination signal; after a forced kill (`SIGKILL`) or a crash, delete `ailocal-opencode-*` from `$TMPDIR` yourself. Tools started by OpenCode see temporary XDG directories, so a `gh` sign-in or `~/.config/git` settings are not visible to them.
+
+For Apple Silicon, the [OpenCode 2.6.1 release](https://github.com/anomalyco/opencode/releases/tag/v2.6.1) supplies `opencode-darwin-arm64.zip` with SHA-256 `9e7a7088b10584442031523d6881a105f9b8cf290ff2dab3bb1f28ee1876c7b9`. Startup `AGENTS.md` files are passed explicitly because project configuration discovery is disabled; nested files found later are not read. Do not configure credentials in custom media-download headers with 2.6.1: 2.6.0 changed how they cross origins.
+
+The existing VS Code provider remains a full-install integration. Client-only setup does not configure or replace VS Code's separately stored credentials. Client-only mode does not advertise the local research or delegation MCP servers and does not publish a Cadence integration contract. Cadence remains optional; its managed client instructions are therefore not automatically installed into these new remote roots.
+
+Run `ailocal clients --remove` to remove unedited launchers, or `ailocal teardown` to remove them with the credential and the CA copy, even when the record is unreadable. Edited launchers and client sessions are preserved. The saved gateway key is not removed from or rotated on the server. Do not remove the CA from the server or modify the system trust store as part of client removal.
+
 ## Clients
 
 | Client | Launch | Status |
 |---|---|---|
 | Claude Code | `claude-local` | Full: tools, web search, research MCP, language servers, local artifacts |
 | Codex CLI | `codex-local` | Interactive and `exec` sessions, tools, file edits, web search, research MCP (measured on 0.163.0) |
+| OpenCode | `opencode-local` | Private standalone session using the native LiteLLM provider |
 | VS Code Copilot Chat | the `ailocal` models in the picker | Chat and inline completion |
 | Any OpenAI- or Anthropic-compatible app | `http://127.0.0.1:4000` | with the key in `~/.local/state/ailocal/env` |
 
@@ -61,7 +88,7 @@ A Claude Code subagent receives the tools its definition declares minus `Grep` a
 
 ## VS Code
 
-VS Code keeps model API keys in its own encrypted storage, which no other program can write, so one step is manual: run `grep LITELLM_MASTER_KEY ~/.local/state/ailocal/env`, then in Copilot Chat open the model picker → **Manage Language Models** → **ailocal** and paste the key. Until then `ailocal check` reports `API key not initialized`.
+VS Code keeps model API keys in its own encrypted storage, which no other program can write, so one step is manual: copy it without displaying it using `sed -n 's/^LITELLM_MASTER_KEY=//p' "${AILOCAL_STATE:-$HOME/.local/state/ailocal}/env" | pbcopy`, then in Copilot Chat open the model picker → **Manage Language Models** → **ailocal** and paste the key. Clear the clipboard afterwards. Until then `ailocal check` reports `API key not initialized`.
 
 ailocal uses VS Code's built-in [Custom Endpoint provider](https://code.visualstudio.com/docs/agent-customization/language-models) and installs no extension; Copilot Chat needs no subscription for this. `ailocal clients vscode` writes the `ailocal` provider group (aliases, limits, thinking and sampling from the active profile), registers the `research` and `agent` MCP servers in VS Code's `mcp.json` and [Copilot's portable scope](https://code.visualstudio.com/docs/agents/reference/mcp-configuration), and writes `~/.copilot/instructions/ailocal.instructions.md`; foreign entries are preserved. Open VS Code once before this so its settings folder exists. `ailocal start` refreshes an existing group after a profile change.
 
@@ -107,7 +134,7 @@ Every variable below is read by the `claude-local` wrapper for that process only
 | `AILOCAL_NATIVE_WORKFLOWS` | unset | `1` | Restores Claude Code's native Workflow tool. |
 | `AILOCAL_API_TIMEOUT_MS` | profile | integer ms | Client request timeout; must not be below the proxy's. |
 | `AILOCAL_LITELLM_PORT` | `4000` | port | Port the wrapper points the client at. |
-| `AILOCAL_PROXY` | `http://127.0.0.1:4000` | URL | Full base URL override. |
+| `AILOCAL_PROXY` | `http://127.0.0.1:4000` | URL | Local loopback URL; its port must match `AILOCAL_LITELLM_PORT`. Use client-only mode for network endpoints. |
 | `AILOCAL_STATE` | `~/.local/state/ailocal` | path | State root (env file, runtimes). |
 | `AILOCAL_PRIMARY_ALIAS_OVERRIDE`, `AILOCAL_FAST_ALIAS_OVERRIDE` | unset | a served LiteLLM alias | Points every slot routed to that role at the alias; the primary override also passes `--model`. Fails closed if LiteLLM does not serve it. |
 

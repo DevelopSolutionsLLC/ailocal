@@ -14,8 +14,17 @@ fi
 # Set the caller's `key` and `base`; one key owner, the generated env file.
 _ailocal_endpoint() {
   local state="${AILOCAL_STATE:-${XDG_STATE_HOME:-$HOME/.local/state}/ailocal}"
+  local port="${AILOCAL_LITELLM_PORT:-4000}"
+  if [[ ! "$port" =~ '^[0-9]{1,5}$' ]] || (( 10#$port < 1 || 10#$port > 65535 )); then
+    echo "$1: invalid local LiteLLM port" >&2
+    return 1
+  fi
+  base="http://127.0.0.1:$port"
+  if [[ -n "${AILOCAL_PROXY:-}" && "$AILOCAL_PROXY" != "$base" ]]; then
+    echo "$1: local proxy must match $base; use a client-only installation for remote endpoints" >&2
+    return 1
+  fi
   key=$(grep '^LITELLM_MASTER_KEY=' "$state/env" 2>/dev/null | cut -d= -f2-)
-  base="${AILOCAL_PROXY:-http://127.0.0.1:${AILOCAL_LITELLM_PORT:-4000}}"
   if [[ -z "$key" ]]; then
     echo "$1: no key in ${state}/env — run ailocal install" >&2
     return 1
@@ -65,10 +74,13 @@ claude-local() {
     [[ -n "${_ailocal_ovr[$_name]}" ]] || continue
     if [[ -z "$_ailocal_models" ]]; then
       # Bounded retry so transient proxy load is not a launch failure.
-      _ailocal_models=$(curl -fsS --max-time 5 \
+      # Supply the credential on stdin, never in curl's argument list.
+      local _curl_key="${key//\\/\\\\}"
+      _curl_key="${_curl_key//\"/\\\"}"
+      _ailocal_models=$(printf 'header = "Authorization: Bearer %s"\n' "$_curl_key" | \
+        curl -q -fsS --noproxy '*' --max-time 5 \
         --retry 3 --retry-delay 1 --retry-connrefused --retry-all-errors \
-        -H "Authorization: Bearer $key" \
-        "$base/v1/models" 2>/dev/null) || {
+        --config - "$base/v1/models" 2>/dev/null) || {
         echo "claude-local: cannot reach $base/v1/models to validate an alias override" >&2
         return 1
       }
@@ -85,15 +97,18 @@ claude-local() {
 
   # API_TIMEOUT_MS = LiteLLM `timeout: 900`: cold prefill is super-linear, so
   # client and proxy must agree. 1M context off: backends cap at num_ctx.
-  env "${slots[@]}" \
-    CLAUDE_CONFIG_DIR="$cfg/claude" \
-    ANTHROPIC_BASE_URL="$base" ANTHROPIC_API_KEY="$key" \
-    LOCAL_AGENT_CALLER=local \
-    CLAUDE_CODE_DISABLE_1M_CONTEXT=1 \
-    ENABLE_TOOL_SEARCH=${AILOCAL_TOOL_SEARCH:-true} \
-    "${_workflow_env[@]}" \
-    API_TIMEOUT_MS="${AILOCAL_API_TIMEOUT_MS:-900000}" \
-    claude "${_model_args[@]}" "$@"
+  (
+    # With no arguments `export` prints every variable, the key included.
+    (( ${#slots} )) && export "${slots[@]}"
+    export CLAUDE_CONFIG_DIR="$cfg/claude" ANTHROPIC_BASE_URL="$base"
+    export ANTHROPIC_API_KEY="$key" LOCAL_AGENT_CALLER=local
+    export CLAUDE_CODE_DISABLE_1M_CONTEXT=1 ENABLE_TOOL_SEARCH="${AILOCAL_TOOL_SEARCH:-true}"
+    export API_TIMEOUT_MS="${AILOCAL_API_TIMEOUT_MS:-900000}"
+    export NO_PROXY="${NO_PROXY:+$NO_PROXY,}127.0.0.1,localhost" no_proxy="${no_proxy:+$no_proxy,}127.0.0.1,localhost"
+    local assignment
+    for assignment in "${_workflow_env[@]}"; do export "$assignment"; done
+    command claude "${_model_args[@]}" "$@"
+  )
 }
 
 codex-local() {
@@ -101,9 +116,14 @@ codex-local() {
   local base key
   _ailocal_endpoint codex-local || return 1
   CODEX_HOME="$cfg/codex" OPENAI_API_KEY="$key" OPENAI_BASE_URL="$base/v1" \
-    command codex -c 'mcp_servers.agent.env.LOCAL_AGENT_CALLER="local"' \
+    NO_PROXY="${NO_PROXY:+$NO_PROXY,}127.0.0.1,localhost" no_proxy="${no_proxy:+$no_proxy,}127.0.0.1,localhost" \
+    command codex -c "openai_base_url=\"$base/v1\"" \
+      -c "model_providers.ailocal.base_url=\"$base/v1\"" -c 'mcp_servers.agent.env.LOCAL_AGENT_CALLER="local"' \
       -c 'mcp_servers.agent.enabled_tools=["model_guide"]' "$@"
 }
 
 # No `--profile ailocal`: that creates an empty profile w/o the config.
 ailocal-code() { code "${1:-.}"; }
+
+# Private OpenCode server; plain opencode remains independently configured.
+opencode-local() { command ailocal launch opencode "$@"; }

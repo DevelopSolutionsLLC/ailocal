@@ -21,7 +21,7 @@ CONNECT_TIMEOUT = 5      # reachability and metadata
 INSPECT_TIMEOUT = 15     # docker / ollama subprocesses
 GENERATE_TIMEOUT = 120   # one bounded model response
 
-PROXY = os.environ.get("AILOCAL_PROXY", "http://127.0.0.1:4000")
+PROXY = runtime.proxy_url()
 OLLAMA = policy.ollama_url()
 CONTAINER = os.environ.get("AILOCAL_LITELLM_CONTAINER", "ailocal-litellm")
 TLS_CONTAINER = os.environ.get("AILOCAL_TLS_CONTAINER", "ailocal-tls")
@@ -40,9 +40,14 @@ def http_json(url: str, *, token: str | None = None, payload: dict | None = None
     headers = {"Authorization": f"Bearer {token}"} if token else {}
     try:
         status, raw = primitives.fetch(url, payload=payload, headers=headers,
-                                       method="POST" if payload is not None else "GET", timeout=timeout)
+                                       method="POST" if payload is not None else "GET", timeout=timeout,
+                                       direct=bool(token), allow_redirects=not bool(token))
     except primitives.Unreachable as exc:
         raise Unreachable(str(exc)) from exc
+    if token and 300 <= status < 400:
+        raise Unreachable(f"HTTP {status}: redirect refused")
+    if token:
+        raw = raw.replace(token.encode(), b"[REDACTED]")
     body = raw.decode(errors="replace")
     try:
         return json.loads(body or "{}")

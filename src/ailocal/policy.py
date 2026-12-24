@@ -204,6 +204,18 @@ def state_root(override_path: Path | str | None = None) -> Path:
         "XDG_STATE_HOME", ".local", "state") / "ailocal"
 
 
+def has_local_install(root: Path) -> bool:
+    """Report whether a state root holds a full install, even a broken one."""
+    return any(os.path.lexists(Path(root) / name)
+               for name in ("env", "active-profile", "install-manifest.json", "litellm"))
+
+
+#: Claude Code settings any LiteLLM gateway needs, whatever its models. The
+#: client's default timeout is shorter than the proxy's 900 s.
+CLAUDE_GATEWAY_ENV = {"CLAUDE_CODE_DISABLE_1M_CONTEXT": "1", "ENABLE_TOOL_SEARCH": "true",
+                      "CLAUDE_CODE_DISABLE_WORKFLOWS": "1", "API_TIMEOUT_MS": "900000"}
+
+
 def config_root(repo_root: Path | str | None = None) -> Path:
     """Return the user policy root; overwritten only on shipped-digest match."""
     if repo_root is not None:

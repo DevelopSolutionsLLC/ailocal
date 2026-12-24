@@ -21,7 +21,7 @@ from pathlib import Path
 from . import policy, runtime
 
 BACKUP_KEEP = int(os.environ.get("BACKUP_KEEP", "5"))
-TARGETS = ("vscode", "codex", "claude")
+TARGETS = ("vscode", "codex", "claude", "opencode")
 
 #: Optional consumers, never installed by ailocal; install commands verified
 #: against vendor docs and `brew info` (August 2026).
@@ -29,6 +29,7 @@ CLIENTS: dict[str, tuple[str, str]] = {
     "claude": ("Claude Code", "brew install --cask claude-code"),
     "codex":  ("Codex CLI",   "brew install --cask codex"),
     "vscode": ("VS Code",     "brew install --cask visual-studio-code"),
+    "opencode": ("OpenCode",  "install OpenCode 2.6.1; see the guide"),
 }
 
 
@@ -40,6 +41,8 @@ def present(name: str) -> bool:
     """
     if name == "vscode":
         return shutil.which("code") is not None or _vscode_app() is not None
+    if name == "opencode":
+        return shutil.which("opencode2") is not None or shutil.which("opencode") is not None
     return shutil.which({"claude": "claude", "codex": "codex"}[name]) is not None
 
 
@@ -143,7 +146,7 @@ COPILOT_GUIDE_END = "<!-- ailocal:model-guidance:end -->"
 
 #: 127.0.0.1, not `localhost`: Docker publishes IPv4 only, and macOS resolves
 #: `localhost` to ::1 too, so a client trying ::1 first is refused.
-BASE_URL = os.environ.get("AILOCAL_BASE_URL") or runtime.proxy_url()
+BASE_URL = runtime.proxy_url()
 
 #: Fixed markers another tool writes into files ailocal also writes; carried.
 OVERLAY_START = "<!-- cadence:start -->"
@@ -1017,7 +1020,12 @@ def lsp_baseline(root: Path, label: str) -> None:
             warn(f"  If a live 'claude' session has {root} open, close it.")
 
 
-_TARGETS = {"vscode": target_vscode, "codex": target_codex, "claude": target_claude}
+def target_opencode() -> None:
+    """The shell launcher delegates to the isolated native provider."""
+    info("OpenCode: opencode-local launcher configured")
+
+
+_TARGETS = {"vscode": target_vscode, "codex": target_codex, "claude": target_claude, "opencode": target_opencode}
 
 
 def remove_client_writes(dry: bool = False) -> list[str]:
@@ -1165,7 +1173,8 @@ def main(argv: list[str]) -> int:
     for name in selected:
         _TARGETS[name]()
 
-    if not provision_local_agent([n for n in selected if n in ("claude", "codex")]):
+    agent_clients = [n for n in selected if n in ("claude", "codex")]
+    if agent_clients and not provision_local_agent(agent_clients):
         return 1
 
     report_missing(TARGETS)

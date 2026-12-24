@@ -17,7 +17,7 @@ from collections.abc import Sequence
 from datetime import datetime, timezone
 from pathlib import Path
 
-from ailocal import policy as _pc
+from ailocal import policy as _pc, runtime
 from ailocal.guidance import render as render_guidance
 from ailocal.report import ok, step, warn  # noqa: F401
 
@@ -54,7 +54,7 @@ CONFIGURE_ZSH  = _CLIENTS / "configure.zsh"
 CONTRACT_JSON  = _CLIENTS / "integration-contract.json"
 # Contract `launchers.claude`: an argv prefix; the caller appends claude's own.
 CLAUDE_LAUNCHER = ["zsh", "-c", 'source "$0" && claude-local "$@"', str(CONFIGURE_ZSH)]
-BASE_URL       = "http://localhost:4000"
+BASE_URL       = runtime.proxy_url()
 
 
 ML_BEGIN = "  # >>> BEGIN GENERATED model_list — do not edit <<<"

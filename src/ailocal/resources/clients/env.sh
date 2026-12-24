@@ -5,6 +5,26 @@
 STATE_ENV="${AILOCAL_STATE:-${XDG_STATE_HOME:-$HOME/.local/state}/ailocal}/env"
 USER_ENV="${AILOCAL_CONFIG:-${XDG_CONFIG_HOME:-$HOME/.config}/ailocal}/.env.local"
 
+# Resolve and validate the local endpoint before reading the saved credential.
+_port="${AILOCAL_LITELLM_PORT:-4000}"
+if [[ ! "$_port" =~ ^[0-9]{1,5}$ ]] || (( 10#$_port < 1 || 10#$_port > 65535 )); then
+  echo "Invalid local LiteLLM port" >&2
+  return 1 2>/dev/null || exit 1
+fi
+AILOCAL_BASE_URL_VAL="http://127.0.0.1:$_port"
+_override="${AILOCAL_PROXY:-}"
+if [ -n "$_override" ] && [ "$_override" != "$AILOCAL_BASE_URL_VAL" ]; then
+  echo "Local proxy must match $AILOCAL_BASE_URL_VAL; use client-only installation for remote endpoints" >&2
+  return 1 2>/dev/null || exit 1
+fi
+if [ -f "$USER_ENV" ]; then
+  _override=$(grep '^AILOCAL_BASE_URL=' "$USER_ENV" | cut -d= -f2-)
+  if [ -n "$_override" ] && [ "$_override" != "$AILOCAL_BASE_URL_VAL" ]; then
+    echo "Local base URL must match $AILOCAL_BASE_URL_VAL" >&2
+    return 1 2>/dev/null || exit 1
+  fi
+fi
+unset _override _port
 if [ ! -f "$STATE_ENV" ]; then
   echo "⚠  No ailocal environment at $STATE_ENV"
   echo "   Run: ailocal install"
@@ -12,20 +32,13 @@ if [ ! -f "$STATE_ENV" ]; then
 fi
 LITELLM_KEY=$(grep '^LITELLM_MASTER_KEY=' "$STATE_ENV" | cut -d= -f2-)
 
-# The user file may override the URL; it never holds the key.
-AILOCAL_BASE_URL_VAL="${AILOCAL_PROXY:-http://127.0.0.1:${AILOCAL_LITELLM_PORT:-4000}}"
-if [ -f "$USER_ENV" ]; then
-  _override=$(grep '^AILOCAL_BASE_URL=' "$USER_ENV" | cut -d= -f2-)
-  [ -n "$_override" ] && AILOCAL_BASE_URL_VAL="$_override"
-  unset _override
-fi
-
 if [ -z "$LITELLM_KEY" ]; then
   echo "⚠  No API key found — run ailocal clients to generate one"
   return 1 2>/dev/null || exit 1
 fi
 
 export AILOCAL_BASE_URL="$AILOCAL_BASE_URL_VAL"
+export NO_PROXY="${NO_PROXY:+$NO_PROXY,}127.0.0.1,localhost" no_proxy="${no_proxy:+$no_proxy,}127.0.0.1,localhost"
 
 # Ollama MLX backend on Apple Silicon (32GB+).
 export OLLAMA_USE_MLX=1

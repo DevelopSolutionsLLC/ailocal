@@ -9,7 +9,7 @@ import time
 import urllib.error
 import urllib.request
 from pathlib import Path
-from typing import Callable
+from typing import Any, Callable
 
 
 class Unreachable(OSError):
@@ -35,7 +35,8 @@ def command_output(*args: str | Path, timeout: float | None = None) -> str:
 
 
 def fetch(url: str, *, payload: dict | None = None, headers: dict | None = None,
-          method: str | None = None, timeout: float = 20) -> tuple[int, bytes]:
+          method: str | None = None, timeout: float = 20,
+          direct: bool = False, allow_redirects: bool = True) -> tuple[int, bytes]:
     """Return `(status, body)` for one bounded request.
 
     An HTTP error status is an answer and is returned; only a transport
@@ -47,8 +48,20 @@ def fetch(url: str, *, payload: dict | None = None, headers: dict | None = None,
         hdrs.setdefault("Content-Type", "application/json")
     request = (url if data is None and not hdrs and method is None
                else urllib.request.Request(url, data=data, headers=hdrs, method=method))
+    class NoRedirect(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, req: Any, fp: Any, code: Any, msg: Any,
+                             headers: Any, newurl: Any) -> None:
+            return None
+
+    handlers: list[Any] = []
+    if direct:
+        handlers.append(urllib.request.ProxyHandler({}))
+    if not allow_redirects:
+        handlers.append(NoRedirect())
     try:
-        with urllib.request.urlopen(request, timeout=timeout) as response:
+        opened = (urllib.request.build_opener(*handlers).open(request, timeout=timeout)
+                  if handlers else urllib.request.urlopen(request, timeout=timeout))
+        with opened as response:
             return getattr(response, "status", 200), response.read()
     except urllib.error.HTTPError as exc:
         return exc.code, exc.read()

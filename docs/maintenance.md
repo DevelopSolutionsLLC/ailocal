@@ -32,6 +32,14 @@ Never fix a failing check by loosening it. Report exact commands, outcomes, omis
 
 **Promote.** Record candidate → evidence → accept/defer with a reason in the issue or PR; change only the canonical pin and regenerate; reinstall before restarting when package resources change; verify the running artifact matches the declaration; keep the previous pin as the rollback. Before pushing, run the credential sweep from Cadence's `security-review` skill. A documentation-only change is never presented as a validated dependency promotion.
 
+## Client-only compatibility evidence
+
+[REAL, 2026-12-20] On m5max, the v0.18.0 worktree used Codex 0.177.4, Claude Code 2.1.346 and OpenCode 2.5.1 against m2's existing DNS HTTPS gateway. Each client returned an unpredictable marker read from a scratch file. Direct streamed Responses, Anthropic Messages and Chat Completions requests completed. No server administration or trust-store changes were made. m3's configured endpoint resolved but refused its TCP connection. OpenCode 2.5.1's native provider is enabled explicitly; 2.6.5 was evaluated but had not met the seven-day age policy. The later OpenCode media-header redirect fix concerns custom media download headers; source review did not identify a route carrying this LiteLLM bearer key in those headers. Credentialed external-media workflows remain unverified.
+
+[REAL, 2026-12-24] After routing moved to arguments, Codex 0.179.0, Claude Code 2.1.358 and OpenCode 2.5.1 each returned a random marker from a file through a private-CA HTTPS front to the local gateway and its model (5 to 8 s each). OpenCode 2.6.1 (published 2026-12-17) passed the same check and the real-client fixture, and left no key, directory or process behind after SIGTERM and SIGHUP.
+
+[APPROX, 2026-12-24] `tests/remote-client-fixture.py --opencode` passed against a scripted HTTPS gateway with those versions and with the oldest accepted ones (Codex 0.177.4, Claude Code 2.1.346), and with `--installed` from a built wheel. It checks authentication, destination, alias, streamed tool calls, tool results and the absence of key variables in tool shells, while a trusted project and saved client settings try to redirect the request. Real OpenCode stopped with SIGTERM and SIGHUP left no credential store and no process. No clean machine was used.
+
 ## Out-of-gate suites
 
 These take minutes, load and unload models, must run alone, and assert nothing a human does not read.
@@ -39,6 +47,7 @@ These take minutes, load and unload models, must run alone, and assert nothing a
 | Suite | Run when | Reads |
 |---|---|---|
 | `tests/installed-runtime.py` | packaging, resources or provisioning change | the wheel works without a checkout (beside an existing install, not on a clean machine) |
+| `tests/remote-client-fixture.py --opencode` | launch arguments, a client version floor or `opencode.VERSION` changes, or a client releases a new minor version | each real client reaches only the gateway while a project and saved settings try to redirect it; loads no model |
 | `tests/measure_geometry.py [--quick]` | Ollama upgrade, model change, unmeasured tier | the numbers profiles cite |
 | `tests/measure_cache.py [--quick\|--tail N]` | Ollama upgrade, model change, unmeasured tier | KV prefix reuse across turns; `--tail N` is passive (last N real requests from the Ollama log), use it right after a session. [REAL] 16 GB, `qwen3.5:4b`: a warm turn's prefill fell from ~18.6K tokens to a few dozen (~99.8% reuse, ~115× faster) through `claude-local`. |
 | `./tests/artifact-routing.sh [runs]` | the artifact tool description, `alwaysLoad`/`searchHint` or the routing contract changes | an aggregate rate at which a real model calls the tool; the wording itself is asserted in-gate by `test_routing_contract.py` |

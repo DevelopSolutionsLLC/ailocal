@@ -88,9 +88,17 @@ def _sans(path: Path) -> list[tuple[str, str]]:
     exe = shutil.which("openssl")
     if not exe:
         raise RuntimeError("TLS_OPENSSL_MISSING: openssl is not on PATH")
-    out = subprocess.run([exe, "x509", "-in", str(path), "-noout", "-ext", "subjectAltName"],
-                         capture_output=True, text=True, timeout=30,
-                         stdin=subprocess.DEVNULL).stdout
+    result = subprocess.run([exe, "x509", "-in", str(path), "-noout", "-ext", "subjectAltName"],
+                            capture_output=True, text=True, timeout=30, stdin=subprocess.DEVNULL)
+    if result.returncode:
+        # macOS LibreSSL lacks x509 -ext. Limit the text fallback to the SAN
+        # extension so unrelated DNS names cannot become the selected endpoint.
+        result = subprocess.run([exe, "x509", "-in", str(path), "-noout", "-text"],
+                                capture_output=True, text=True, timeout=30, stdin=subprocess.DEVNULL)
+        match = re.search(r"X509v3 Subject Alternative Name:(?: critical)?\s*\n\s*([^\n]+)", result.stdout)
+        out = match.group(1) if result.returncode == 0 and match else ""
+    else:
+        out = result.stdout
     found = []
     for entry in re.split(r",\s*|\n\s*", out):
         kind, _, value = entry.strip().partition(":")

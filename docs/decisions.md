@@ -229,3 +229,19 @@ Accepted 2026-12-19 (#216).
 **Rejected.** Calling Hacker News or Keenable directly for an exact filter: a second client and failure path beside SearXNG for each. Mounting a patched SearXNG engine: forks upstream (014). Dropping undated results: hides pages that may match, and the caller cannot tell absence from omission. Turning Brave on when `since` is set: spends a metered provider the caller did not ask for.
 
 **Revisit if** SearXNG's `keenable` engine passes a publication bound, its `hackernews` engine accepts an absolute date, or mwmbl returns dates.
+
+## 025 Client-only connections use the existing gateway
+
+Accepted 2026-12-24 (#220).
+
+**Context.** A client Mac can reach an existing LiteLLM gateway over HTTPS without having Docker, Ollama, model weights or a local proxy. Full-install generation and lifecycle operations assume those services and must not run on a client-only machine.
+
+**Decision.** Client-only setup authenticates the existing gateway, requires the primary chat alias with its advertised limits, and saves the origin, key, limits and an optional copy of the public CA in private state. A launch uses that record without a request and fixes routing on the client's command line and in its environment. Separate roots allow a full installation to coexist. No remote audit or Cadence integration contract is asserted.
+
+**Why arguments and not generated files.** Codex and Claude Code save settings into the same files a generator would own, so verifying those files refused every launch after the first saved setting. Arguments outrank them and need no ownership rule. Codex marks `-c` as deprecated, but a profile file ranks below a trusted project's configuration, which could then move the key.
+
+**OpenCode.** Version 2.6.1 enables its native LiteLLM provider explicitly and pins the provider's own transport package to avoid a startup race when discovery is slow. A standalone private server imports the key through stdin into a temporary credential store, keeping key variables out of tool environments. The same-user file-access limitation and temporary history are documented in the guide.
+
+**Evidence and limits.** `tests/remote-client-fixture.py` runs the real clients against a scripted private-CA gateway while project and saved settings try to redirect them. Dated results are in [maintenance.md](maintenance.md#client-only-compatibility-evidence).
+
+**Rejected.** Installing the full inference stack on a client; storing the server environment or private keys; a new forwarding daemon; a guessed hardware profile; treating a models list as proof of tool support; publishing a local-server audit for a remote gateway; exact client version pins, which refused Claude Code within four days; comparing the gateway's models at every launch, which locked all clients out after a server profile change.

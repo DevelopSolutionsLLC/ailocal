@@ -1149,6 +1149,7 @@ def client_audit() -> list:
     cfg = policy.deployed_client_root()
     probes = {"claude": cfg / "claude" / ".claude.json",
               "codex": cfg / "codex" / "config.toml",
+              "opencode": cfg / "configure.zsh",
               "vscode": None}  # VS Code's own state is read below instead
     # Never-opened VS Code: one row, decided before the probe, since
     # `code --list-extensions` creates the user directory.
@@ -1177,6 +1178,16 @@ def client_audit() -> list:
                                   if group else "installed; provider not configured"),
                 None if group else "run ailocal clients vscode first",
                 VSCODE_KEY_STEPS if group else "ailocal clients vscode"))
+        elif name == "opencode":
+            try:
+                configured = probe is not None and "opencode-local()" in probe.read_text(encoding="utf-8")
+            except OSError:
+                configured = False
+            if configured:
+                out.append(passed("client", f"{label:14} configured"))
+            else:
+                out.append(CheckResult("client", WARN, f"{label:14} installed but not configured",
+                                       str(probe), "run ailocal clients opencode"))
         elif probe is None or probe.is_file():
             out.append(passed("client", f"{label:14} configured"))
         else:
@@ -1260,6 +1271,10 @@ def audit() -> list:
 
 USAGE = """usage: ailocal install [--yes] [--profile <16gb|32gb|64gb|128gb>]
                        [--ollama-patch <gemma4-switch-glu|none>]
+       ailocal install --client-only --endpoint <https-origin> [--ca-file <pem>] [--dry-run]
+
+Client-only setup verifies an existing network gateway and saves its credential
+without installing local inference services. Read the key on stdin or at a hidden prompt.
 
 One-time host setup, then a normal start. What only install does: verify
 prerequisites, install the policy defaults, take :11434 with a launchd agent,
@@ -1291,10 +1306,33 @@ def _opt(argv: list[str], name: str, default: str | None = None) -> str | None:
     return argv[argv.index(name) + 1] if name in argv else default
 
 
+def validate_install_args(argv: list[str]) -> None:
+    """Reject unsupported options before touching installation state."""
+    flags = {"--yes", "--reset-config", "--upgrade-models"}
+    valued = {"--profile", "--ollama-patch"}
+    seen: set[str] = set()
+    index = 0
+    while index < len(argv):
+        option = argv[index]
+        if option in seen or option not in flags | valued:
+            raise SystemExit("Invalid install arguments; run ailocal install --help.")
+        seen.add(option)
+        if option in valued:
+            index += 1
+            if index >= len(argv) or argv[index].startswith("-"):
+                raise SystemExit("Install option requires a value; run ailocal install --help.")
+            if option == "--profile" and argv[index] not in policy.TIERS:
+                raise SystemExit("Invalid profile; run ailocal install --help.")
+            if option == "--ollama-patch" and argv[index] not in ("none", policy.ollama_patch_spec()["id"]):
+                raise SystemExit("Invalid Ollama patch; run ailocal install --help.")
+        index += 1
+
+
 def cmd_install(argv: list[str]) -> int:
     if {"-h", "--help"} & set(argv):
         print(USAGE)
         return 0
+    runtime.proxy_url()   # refuse a conflicting endpoint before changing anything
     assume_yes = "--yes" in argv
     reset = "--reset-config" in argv
     if "--ollama-patch" in argv and argv.index("--ollama-patch") + 1 == len(argv):

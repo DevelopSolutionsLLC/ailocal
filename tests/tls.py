@@ -83,6 +83,15 @@ def certificate() -> None:
         (tls.supplied_dir() / "key.pem").write_bytes((issuer(box / "other", "x.example") / "key.pem").read_bytes())
         tls.ensure(LAN)
         found["supplied, key mismatch"] = tls.problems(LAN)
+    # LibreSSL lacks `x509 -ext`; the fallback must never accept a DNS name
+    # from a different extension, or choose one after a failed inspection.
+    no_san = SimpleNamespace(returncode=0, stdout=(
+        "X509v3 Issuer Alternative Name:\n    DNS:not-the-server.example\n"))
+    with patch.object(tls.shutil, "which", return_value="openssl"), \
+            patch.object(tls.subprocess, "run", side_effect=[
+                SimpleNamespace(returncode=1, stdout=""), no_san]):
+        unrelated = tls._sans(Path("fixture.pem"))
+    found["fallback ignores unrelated extensions"] = [] if unrelated else ["ok"]
     want = {"first": [f"serving the certificate supplied in {where} for proxy.home.example"],
             "again": [], "url": "https://proxy.home.example:4443", "copied": True, "key": 0o600,
             "own CA": False, "sound": []}
@@ -97,14 +106,16 @@ def issuer(folder: Path, host: str) -> Path:
     """Write ca.pem and the cert.pem/key.pem it signs for `host`."""
     folder.mkdir(parents=True)
     run = lambda *a: subprocess.run(["openssl", *a], cwd=folder, check=True, capture_output=True)  # noqa: E731
-    run("req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-nodes", "-days", "30",
+    run("req", "-x509", "-sha256", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256",
+        "-pkeyopt", "ec_param_enc:named_curve", "-nodes", "-days", "30",
         "-subj", "/CN=fixture issuer", "-addext", "basicConstraints=critical,CA:TRUE",
-        "-addext", "keyUsage=critical,keyCertSign", "-keyout", "ca.key", "-out", "ca.pem")
-    run("req", "-new", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-nodes",
+        "-addext", "keyUsage=critical,keyCertSign", "-addext", "subjectKeyIdentifier=hash", "-keyout", "ca.key", "-out", "ca.pem")
+    run("req", "-new", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256",
+        "-pkeyopt", "ec_param_enc:named_curve", "-nodes",
         "-subj", f"/CN={host}", "-keyout", "key.pem", "-out", "leaf.csr")
     (folder / "ext").write_text(f"subjectAltName=DNS:{host},DNS:*.home.example\nextendedKeyUsage=serverAuth\n"
                                  "authorityKeyIdentifier=keyid\nsubjectKeyIdentifier=hash\n")
-    run("x509", "-req", "-in", "leaf.csr", "-CA", "ca.pem", "-CAkey", "ca.key", "-CAcreateserial",
+    run("x509", "-req", "-sha256", "-in", "leaf.csr", "-CA", "ca.pem", "-CAkey", "ca.key", "-CAcreateserial",
         "-days", "60", "-extfile", "ext", "-out", "cert.pem")
     return folder
 
