@@ -229,3 +229,17 @@ Accepted 2026-12-19 (#216).
 **Rejected.** Calling Hacker News or Keenable directly for an exact filter: a second client and failure path beside SearXNG for each. Mounting a patched SearXNG engine: forks upstream (014). Dropping undated results: hides pages that may match, and the caller cannot tell absence from omission. Turning Brave on when `since` is set: spends a metered provider the caller did not ask for.
 
 **Revisit if** SearXNG's `keenable` engine passes a publication bound, its `hackernews` engine accepts an absolute date, or mwmbl returns dates.
+
+## 025 Client-only connections use the existing gateway
+
+Proposed 2026-12-20 (#220).
+
+**Context.** A client Mac can reach an existing LiteLLM gateway over HTTPS without having Docker, Ollama, model weights or a local proxy. Full-install generation and lifecycle operations assume those services and must not run on a client-only machine.
+
+**Decision.** Client-only setup authenticates the existing gateway, requires the primary chat alias and advertised geometry, and saves an endpoint-bound credential and the fingerprint of an optional public CA bundle in private state. Launchers recheck the endpoint and model metadata, use isolated client roots, refuse redirects and conflicting routing overrides, and never start server services. A changed CA requires explicit setup again. Separate roots allow a full installation to coexist. No remote audit or Cadence integration contract is asserted.
+
+**OpenCode.** Version 2.5.1 enables its native LiteLLM provider explicitly and pins the provider's own transport package to avoid a startup race when discovery is slow. A standalone private server imports the key through stdin into an ephemeral credential store, keeping key variables out of tool environments. The same-user file-access limitation and temporary history are documented in the guide.
+
+**Evidence and limits.** Live m2 inference returned scratch-file markers through Codex, Claude Code and OpenCode; direct streams terminated for all three gateway protocols. Scripted HTTPS tests exercised each actual client and private-CA trust without exposing a real key. The full-stack release gate and a clean-machine install remain unverified. The configured m3 gateway refused TCP during this run.
+
+**Rejected.** Installing the full inference stack on a client; storing the server environment or private keys; a new forwarding daemon; a guessed hardware profile; treating a models list as proof of tool support; publishing a local-server audit for a remote gateway.

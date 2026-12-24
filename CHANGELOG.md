@@ -2,6 +2,22 @@
 
 Release policy and the meaning of each bump: [docs/maintenance.md](docs/maintenance.md#releasing).
 
+## v0.18.0 (unreleased, minor) — client-only connections and OpenCode
+
+### Added
+
+- Add client-only setup for an existing authenticated HTTPS LiteLLM gateway and an optional private CA (#220). Gateway credentials and model metadata live in a private endpoint-bound record; no inference services are provisioned on the client. Codex and Claude use separate client roots, and OpenCode uses its native LiteLLM provider with a private server.
+- Add `opencode-local` for local inference and isolated OpenCode launch. OpenCode sessions currently use temporary storage and do not persist between launches.
+
+### Fixed
+
+- Resolve supplied certificate DNS names with macOS LibreSSL when `openssl x509 -ext` is unavailable.
+- Pass the local Claude alias-validation credential to curl on stdin instead of in process arguments.
+
+### Validation status
+
+- On 2026-12-20, Codex 0.177.4, Claude Code 2.1.346 and OpenCode 2.5.1 completed live m2 gateway requests and returned a random marker from a scratch file. Direct Responses, Anthropic and Chat Completions streams each terminated successfully. A separate scripted HTTPS fixture verified client request paths, streaming and tool-result returns with gateway key variables absent from tool environments; Claude needed a fixture-only permission for its exact test command. The complete release gate remains unverified.
+
 ## v0.17.4 (2026-12-19, patch) — research `since` date
 
 ### Added

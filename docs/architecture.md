@@ -2,6 +2,13 @@
 
 How a request moves through the running system, what an install writes, and what is protected. The repository map, root ownership and engineering invariants are in [AGENTS.md](../AGENTS.md); the decisions behind this design are in [decisions.md](decisions.md).
 
+
+## Client-only connections
+
+Client-only mode keeps the gateway origin, credential, CA fingerprint and authenticated advertised model geometry together in a private state record. The operator supplies an HTTPS origin and a public CA bundle when needed. The client verifies the gateway certificate and hostname, refuses redirects, and checks model aliases and geometry before writing the record. Launches verify a fresh private copy of the approved CA and reject changes to model metadata until setup is repeated. This path neither provisions the inference stack nor creates an audit claim about the remote server.
+
+Codex and Claude use separate generated client roots; their credentials are process-scoped and generated config contains no key. Client argument overrides are restricted and machine or project configuration that could change the endpoint is refused. OpenCode uses its native LiteLLM provider, a private standalone server, and an ephemeral credential store and session root. That store is accessible to processes running as the same user. Client-only mode currently publishes no Cadence contract and leaves VS Code's provider untouched.
+
 ## Overview
 
 Ollama serves the models on the host GPU. LiteLLM fronts them on `127.0.0.1:4000` as an OpenAI- and Anthropic-compatible proxy exposing **capabilities** (`ailocal-primary`, `ailocal-fast`, `ailocal-cyber`, `ailocal-completion`), never model tags. `fast` is the primary with thinking off, declared only where the primary thinks; a client surface naming it on another tier resolves to `primary` through `policy.resolve_capability()` ([018](decisions.md#018-the-chat-roles-are-primary-and-an-optional-fast)). A hardware profile decides which model answers each capability, and every client configuration is generated from that one decision.

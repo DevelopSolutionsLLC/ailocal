@@ -57,9 +57,24 @@ def searxng_settings() -> Path:
     return policy.state_root() / "searxng" / "settings.yml"
 
 
+def validate_local_proxy(value: str) -> str:
+    """Bind local credentials to an explicit IPv4 loopback proxy."""
+    match = re.fullmatch(r"http://127\.0\.0\.1:([0-9]{1,5})", value)
+    if not match or not 1 <= int(match.group(1)) <= 65535:
+        raise SystemExit("LOCAL_PROXY_INVALID: use http://127.0.0.1:<port>; use client-only mode for a remote gateway")
+    return value
+
+
 def proxy_url() -> str:
     port = os.environ.get("AILOCAL_LITELLM_PORT", "4000")
-    return os.environ.get("AILOCAL_PROXY", f"http://127.0.0.1:{port}")
+    expected = validate_local_proxy(f"http://127.0.0.1:{port}")
+    selected = validate_local_proxy(os.environ.get("AILOCAL_PROXY") or expected)
+    if selected != expected:
+        raise SystemExit("LOCAL_PROXY_INVALID: proxy override conflicts with AILOCAL_LITELLM_PORT")
+    if override := os.environ.get("AILOCAL_BASE_URL"):
+        if validate_local_proxy(override) != selected:
+            raise SystemExit("LOCAL_PROXY_INVALID: AILOCAL_BASE_URL conflicts with the local proxy")
+    return selected
 
 
 def env_value(name: str) -> str:
@@ -543,6 +558,7 @@ def _bind_matches(configured: str, mapping: str) -> bool:
 
 
 def cmd_teardown(argv: list[str]) -> int:
+    proxy_url()  # Validate client settings before any destructive action.
     remove_images = "--images" in argv
     step("ailocal teardown")
     print("\n  This will permanently remove:")
@@ -604,8 +620,7 @@ def _dashboard() -> None:
     state = policy.state_root()
     litellm = _container("AILOCAL_LITELLM_CONTAINER", "ailocal-litellm")
     searxng = _container("AILOCAL_SEARXNG_CONTAINER", "ailocal-searxng")
-    port = os.environ.get("AILOCAL_LITELLM_PORT", "4000")
-    proxy = os.environ.get("AILOCAL_PROXY", f"http://127.0.0.1:{port}")
+    proxy = proxy_url()
 
     bar = "═" * 70
     print(bar)

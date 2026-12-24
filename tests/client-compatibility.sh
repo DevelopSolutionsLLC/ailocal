@@ -6,10 +6,13 @@ set -uo pipefail
 cd "$ROOT_DIR" || exit 1
 export PYTHONPATH="$ROOT_DIR/src${PYTHONPATH:+:$PYTHONPATH}"
 
-PROXY="${AILOCAL_PROXY:-http://127.0.0.1:4000}"
+PROXY="$(python3 -c 'from ailocal import runtime; print(runtime.proxy_url())')" || exit 1
 C="${AILOCAL_LITELLM_CONTAINER:-ailocal-litellm}"
 KEY="$(python3 -c 'from ailocal import environment; print(environment.value("LITELLM_MASTER_KEY"))')"
 [ -n "$KEY" ] || { echo "FAIL  no LITELLM_MASTER_KEY in the ailocal environment"; exit 1; }
+# curl config is provided on stdin so the secret never appears in argv.
+CURL_KEY="${KEY//\\/\\\\}"
+CURL_KEY="${CURL_KEY//\"/\\\"}"
 ORIGINAL_MODE="$(docker exec "$C" printenv AILOCAL_TOOL_GATEWAY 2>/dev/null || echo off)"
 TMP="$(mktemp -d)"
 
@@ -37,7 +40,7 @@ set_mode() {
 
 OK_PROMPT='"Reply with the single word OK."'
 claude_code() {  # /v1/messages, Anthropic tool envelope
-  curl -s -m 180 "$PROXY/v1/messages" -H "x-api-key: $KEY" -H 'anthropic-version: 2023-06-01' \
+  printf 'header = "x-api-key: %s"\n' "$CURL_KEY" | curl -q -s --noproxy '*' -m 180 --config - "$PROXY/v1/messages" -H 'anthropic-version: 2023-06-01' \
     -H 'content-type: application/json' -H 'user-agent: claude-cli/2.0.0 (cli)' \
     -d '{"model":"ailocal-primary","max_tokens":16,"messages":[{"role":"user","content":'"$OK_PROMPT"'}],
          "tools":[
@@ -47,7 +50,7 @@ claude_code() {  # /v1/messages, Anthropic tool envelope
            {"type":"web_search"}]}'
 }
 codex() {  # /v1/responses, function + namespace + custom envelopes
-  curl -s -m 180 "$PROXY/v1/responses" -H "Authorization: Bearer $KEY" -H 'content-type: application/json' \
+  printf 'header = "Authorization: Bearer %s"\n' "$CURL_KEY" | curl -q -s --noproxy '*' -m 180 --config - "$PROXY/v1/responses" -H 'content-type: application/json' \
     -H 'originator: codex_cli_rs' \
     -d '{"model":"ailocal-primary","max_output_tokens":16,
          "input":[{"type":"message","role":"user","content":'"$OK_PROMPT"'}],
@@ -58,7 +61,7 @@ codex() {  # /v1/responses, function + namespace + custom envelopes
            {"type":"web_search"}]}'
 }
 vscode() {  # /v1/chat/completions, OpenAI nested-function envelope
-  curl -s -m 180 "$PROXY/v1/chat/completions" -H "Authorization: Bearer $KEY" -H 'content-type: application/json' \
+  printf 'header = "Authorization: Bearer %s"\n' "$CURL_KEY" | curl -q -s --noproxy '*' -m 180 --config - "$PROXY/v1/chat/completions" -H 'content-type: application/json' \
     -H 'user-agent: vscode-copilot-chat/1.0' \
     -d '{"model":"ailocal-primary","max_tokens":16,"messages":[{"role":"user","content":'"$OK_PROMPT"'}],
          "tools":[

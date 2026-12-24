@@ -47,6 +47,7 @@ COMMANDS: dict[str, tuple[str, tuple]] = {
     "bind":           ("ailocal.runtime", ("bind",)),
     "docker":         ("ailocal.docker_desktop", ()),
     "clients":        ("ailocal.clients", ()),
+    "launch":         ("ailocal.remote_commands", ()),
     "mcp":            ("ailocal.mcp", ()),
     "key":            ("ailocal.keys", ()),
     "models":         ("ailocal.models", ()),
@@ -63,7 +64,8 @@ USAGE: dict[str, str] = {
     "teardown": "usage: ailocal teardown [--images]",
     "bind":     "usage: ailocal bind [lan|local|<private ipv4 of this machine>|status]",
     "docker":   "usage: ailocal docker [check|apply [--yes]|restore]",
-    "clients":  "usage: ailocal clients [vscode|codex|claude|all ...] [--dry-run]",
+    "clients":  "usage: ailocal clients [vscode|codex|claude|opencode|all ...] [--dry-run|--remove]",
+    "launch":   "usage: ailocal launch codex|claude|opencode [client arguments]",
     "mcp":      "usage: ailocal mcp research [--enable-answer]",
     "key":      "usage: ailocal key set   (reads the key on stdin; never printed)",
     "models":   "usage: ailocal models require TAG [--digest SHA256]",
@@ -75,7 +77,7 @@ GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("inspect",                    ("status", "check", "update", "audit")),
     ("lifecycle",                  ("start", "stop", "bind")),
     ("Docker Desktop settings",    ("docker",)),
-    ("point a client at it",       ("clients",)),
+    ("point a client at it",       ("clients", "launch")),
     ("share it: one key, app models", ("key", "models")),
     ("bundled research tools",     ("mcp",)),
     ("remove it",                  ("teardown",)),
@@ -172,7 +174,108 @@ def main(argv: list[str] | None = None) -> int:
         print(__version__)
         return 0
 
+    if cmd == "clients" and any(arg.startswith("-") and arg not in {"--dry-run", "--remove", "-h", "--help"}
+                                for arg in argv):
+        print("ailocal: invalid clients arguments", file=sys.stderr)
+        return 1
+
+    docker_arguments = ([], ["check"], ["apply"], ["apply", "--yes"], ["restore"], ["-h"], ["--help"])
+    if cmd == "docker" and argv not in docker_arguments:
+        print("ailocal: invalid docker arguments", file=sys.stderr)
+        return 1
+    if cmd == "bind" and (len(argv) > 1 or any(arg.startswith("-") and arg not in ("-h", "--help") for arg in argv)):
+        print("ailocal: invalid bind arguments", file=sys.stderr)
+        return 1
+
+    lifecycle_options = {"start": {"--no-wait"}, "stop": {"--volumes"}, "teardown": {"--images"}}
+    if cmd in lifecycle_options and any(arg not in lifecycle_options[cmd] | {"-h", "--help"} for arg in argv):
+        print(f"ailocal: invalid {cmd} arguments", file=sys.stderr)
+        return 1
+
+    dry_flags = [arg for arg in argv if arg == "--dry-run" or arg.startswith("--dry-run=")]
+    if dry_flags and (cmd not in ("install", "clients") or any(arg != "--dry-run" for arg in dry_flags)):
+        print("ailocal: unsupported or malformed --dry-run", file=sys.stderr)
+        return 1
+
+    if cmd == "install" and "--dry-run" in argv and "--client-only" not in argv:
+        print("ailocal: --dry-run is available only with --client-only", file=sys.stderr)
+        return 1
+
+    # Remote setup never enters the local install or service lifecycle.
+    remote_options = ("--client-only", "--endpoint", "--ca-file")
+    if cmd == "install" and any(arg == option or arg.startswith(option + "=")
+                                for arg in argv for option in remote_options):
+        from . import remote_install
+        lock = contextlib.nullcontext() if {"--dry-run", "-h", "--help"}.intersection(argv) else _lifecycle_lock()
+        with lock:
+            return remote_install.main(argv)
+
+    from . import policy
+    marker = policy.state_root() / "remote"
+    remote_mode = marker.exists() or marker.is_symlink()
+    if cmd == "clients" and not remote_mode and "--remove" in argv and any(not arg.startswith("-") for arg in argv):
+        print("ailocal: local clients --remove removes all clients; do not specify targets", file=sys.stderr)
+        return 1
+    if cmd in ("launch", "launch-remote") or remote_mode:
+        if not remote_mode:
+            if cmd == "launch" and argv[:1] == ["opencode"]:
+                from . import opencode
+                try:
+                    return opencode.launch_local(argv[1:])
+                except ValueError as error:
+                    print(f"ailocal: {error}", file=sys.stderr)
+                    return 1
+                except (OSError, UnicodeError):
+                    print("ailocal: OpenCode or local configuration is unavailable", file=sys.stderr)
+                    return 1
+            print("ailocal: no client-only connection is configured", file=sys.stderr)
+            return 1
+        if {"-h", "--help"}.intersection(argv):
+            usage = {"check": "usage: ailocal check",
+                     "status": "usage: ailocal status",
+                     "clients": "usage: ailocal clients [codex|claude|opencode|all ...] [--dry-run|--remove]",
+                     "teardown": "usage: ailocal teardown",
+                     "launch": "usage: ailocal launch codex|claude|opencode [client arguments]"}
+            if cmd in usage:
+                print(usage[cmd])
+                return 0
+        from . import remote_commands
+        try:
+            if cmd in ("launch", "launch-remote"):
+                return remote_commands.launch(argv)
+            if cmd in ("check", "status") and not argv:
+                return remote_commands.check()
+            if cmd == "clients":
+                with (_lifecycle_lock() if "--dry-run" not in argv else contextlib.nullcontext()):
+                    if not marker.exists() or marker.is_symlink():
+                        raise ValueError("client-only state is unavailable")
+                    return remote_commands.clients(argv)
+            if cmd == "teardown":
+                with _lifecycle_lock():
+                    if not marker.exists() or marker.is_symlink():
+                        raise ValueError("client-only state is unavailable")
+                    return remote_commands.teardown(argv)
+            print(f"ailocal: {cmd} is unavailable in client-only mode", file=sys.stderr)
+            return 1
+        except ValueError as error:
+            print(f"ailocal: {error}", file=sys.stderr)
+            return 1
+        except (OSError, UnicodeError):
+            print("ailocal: client-only state, certificate or executable is unavailable", file=sys.stderr)
+            return 1
+
+    if cmd == "teardown" and not any((policy.state_root() / name).exists()
+                                     for name in ("env", "active-profile", "install-manifest.json")):
+        print("ailocal: no local installation state exists; nothing was removed", file=sys.stderr)
+        return 1
+
     if cmd == "profile":
+        if argv[:1] == ["use"]:
+            with _lifecycle_lock():
+                if marker.exists() or marker.is_symlink():
+                    print("ailocal: profile use is unavailable in client-only mode", file=sys.stderr)
+                    return 1
+                return _profile(argv)
         return _profile(argv)
 
     if cmd not in COMMANDS:
@@ -184,15 +287,23 @@ def main(argv: list[str] | None = None) -> int:
         print(USAGE[cmd])
         return 0
 
+    if cmd == "install" and not {"-h", "--help"}.intersection(argv):
+        from . import install
+        install.validate_install_args(argv)
+
     # In-process: one dispatch mechanism, no second interpreter to choose.
     import importlib
 
     from . import policy as P
     module, fixed = COMMANDS[cmd]
-    with (_lifecycle_lock() if cmd in ("install", "start", "stop", "teardown", "key")
-          and not {"-h", "--help"}.intersection(argv)
+    with (_lifecycle_lock() if cmd in ("install", "start", "stop", "teardown", "key", "clients", "bind",
+                                        "docker", "models", "mcp")
+          and not {"-h", "--help", "--dry-run"}.intersection(argv)
           else contextlib.nullcontext()):
         try:
+            if marker.exists() or marker.is_symlink():
+                print(f"ailocal: {cmd} is unavailable in client-only mode", file=sys.stderr)
+                return 1
             return importlib.import_module(module).main([str(a) for a in [*fixed, *argv]])
         except P.ProfileError as e:
             # Fail-closed profile → code and fix, never a traceback (#101).

@@ -1,0 +1,158 @@
+"""Launch OpenCode's native LiteLLM provider with a private server."""
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+import pwd
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import uuid
+from typing import Any
+
+from . import policy
+from .remote import gateway_origin, validate_key
+
+# Isolation depends on the CLI passing project=false to ConfigDiscovery.
+# https://github.com/anomalyco/opencode/blob/v2.5.1/packages/cli/src/server-process.ts
+VERSION = "2.5.1"
+
+
+def config(origin: str, models: dict[str, dict[str, Any]]) -> dict[str, Any]:
+    """Render only verified geometry and restrict inference to LiteLLM."""
+    local = re.fullmatch(r"http://127\.0\.0\.1:([0-9]+)", origin)
+    if local:
+        if not 1 <= int(local.group(1)) <= 65535:
+            raise ValueError("invalid local proxy port")
+    else:
+        origin = gateway_origin(origin)
+    entries: dict[str, Any] = {"ailocal-completion": {"disabled": True}}
+    for name in ("ailocal-primary", "ailocal-fast", "ailocal-cyber"):
+        if name not in models:
+            continue
+        info = models[name]
+        admission, output = info.get("max_input_tokens"), info.get("max_output")
+        tools = info.get("supports_function_calling")
+        if (type(admission) is not int or admission <= 0 or type(output) is not int
+                or output <= 0 or type(tools) is not bool):
+            raise ValueError("invalid OpenCode model metadata")
+        limits = policy.geometry(admission, output)
+        if limits["total_context"] > 2**53 - 1:
+            raise ValueError("OpenCode cannot represent the context window")
+        entries[name] = {"limit": {"context": limits["total_context"],
+                                   "input": admission, "output": output},
+                         "capabilities": {"tools": tools}}
+    if "ailocal-primary" not in entries:
+        raise ValueError("OpenCode needs ailocal-primary")
+    return {
+        "model": "litellm/ailocal-primary", "share": "disabled", "update": "disable",
+        "experimental": {"litellm": True},
+        "providers": {"litellm": {"package": "@opencode/ai/providers/openai-compatible",
+                                  "settings": {"baseURL": origin + "/v1"}, "models": entries}},
+        "policies": [
+            {"action": "provider.use", "resource": "*", "effect": "deny"},
+            {"action": "provider.use", "resource": "litellm", "effect": "allow"},
+        ],
+    }
+
+
+def _managed_paths() -> tuple[Path, ...]:
+    """Managed settings outrank inline configuration even in standalone mode."""
+    if sys.platform != "darwin":
+        return (Path("/etc/opencode"),)
+    root = Path("/Library/Managed Preferences")
+    plist = "ai.opencode.managed.plist"
+    return (Path("/Library/Application Support/opencode"), root / plist,
+            root / pwd.getpwuid(os.getuid()).pw_name / plist)
+
+
+def _instructions(cwd: Path) -> list[str]:
+    """Restore AGENTS files while project configuration stays disabled."""
+    found = []
+    for directory in (cwd, *cwd.parents):
+        if directory == Path.home() and directory != cwd:
+            break
+        path = directory / "AGENTS.md"
+        if path.is_symlink():
+            raise ValueError("symbolic-link project instructions cannot be isolated")
+        if path.is_file():
+            text = str(path)
+            if "{" in text or "}" in text or any(ord(char) < 32 for char in text):
+                raise ValueError("project instruction path cannot be isolated")
+            found.append(text)
+        if (directory / ".git").exists():
+            break
+    return list(reversed(found))
+
+
+def launch(origin: str, key: str, models: dict[str, dict[str, Any]], argv: list[str],
+           *, ca_bundle: Path | None = None) -> int:
+    """Run an interactive session or a single prompt without a shared daemon."""
+    document = config(origin, models)
+    instructions = _instructions(Path.cwd().resolve())
+    if instructions:
+        document["instructions"] = instructions
+    validate_key(key)
+    if argv and (len(argv) != 2 or argv[0] != "run" or argv[1].startswith("-")):
+        raise ValueError("OpenCode accepts no arguments or run 'prompt'")
+    for path in _managed_paths():
+        try:
+            path.lstat()
+        except FileNotFoundError:
+            continue
+        raise ValueError("managed OpenCode configuration may override the gateway")
+    binary = shutil.which("opencode2") or shutil.which("opencode")
+    if not binary:
+        raise ValueError(f"install @opencode/cli@{VERSION} to use OpenCode")
+    with tempfile.TemporaryDirectory(prefix="ailocal-opencode-") as folder:
+        root = Path(folder)
+        env = {k: os.environ[k] for k in ("PATH", "HOME", "TERM", "COLORTERM", "SHELL",
+                                          "USER", "LANG", "LC_ALL", "TMPDIR") if k in os.environ}
+        for name in ("CONFIG", "CACHE", "DATA", "STATE"):
+            env[f"XDG_{name}_HOME"] = str(root / name.lower())
+        env.update(OPENCODE_CONFIG_DIR=str(root / "config" / "opencode"),
+                   OPENCODE_CONFIG_PROJECT_DISABLE="1", OPENCODE_DISABLE_CLAUDE_CODE="1",
+                   OPENCODE_DISABLE_MODELS_FETCH="1", OPENCODE_CONFIG_CONTENT=json.dumps(document))
+        try:
+            version = subprocess.run([binary, "--version"], env=env, capture_output=True,
+                                     timeout=10, cwd=root)
+        except subprocess.TimeoutExpired:
+            raise ValueError("OpenCode version check timed out") from None
+        if version.returncode or version.stdout.strip() not in (VERSION.encode(), f"opencode v{VERSION}".encode()):
+            raise ValueError(f"OpenCode {VERSION} is required for verified isolation")
+        credential = [{"id": "cred_" + uuid.uuid4().hex, "integrationID": "litellm", "label": "ailocal",
+                       "active": True, "value": {"type": "key", "key": key, "metadata": {"baseURL": origin}}}]
+        try:
+            imported = subprocess.run([binary, "--standalone", "auth", "import"], input=json.dumps(credential),
+                                      env=env, cwd=root, capture_output=True, text=True, timeout=30)
+        except (OSError, subprocess.SubprocessError):
+            raise ValueError("OpenCode credential import failed") from None
+        if imported.returncode or "Imported 1 credential" not in imported.stderr:
+            raise ValueError("OpenCode credential import failed")
+        if ca_bundle is not None:
+            env["NODE_EXTRA_CA_CERTS"] = str(ca_bundle.resolve(strict=True))
+        return subprocess.run([binary, "--standalone", *argv], env=env).returncode
+
+
+def launch_local(argv: list[str]) -> int:
+    """Use the active local profile and loopback proxy for OpenCode."""
+    from . import clients, generation, runtime
+
+    origin = runtime.proxy_url()
+    local = re.fullmatch(r"http://127\.0\.0\.1:([0-9]+)", origin)
+    if not local or not 1 <= int(local.group(1)) <= 65535:
+        raise ValueError("local OpenCode requires the configured loopback proxy")
+    profile = generation.load_models_yaml(policy.profile_path(policy.active_tier()))
+    models: dict[str, dict[str, Any]] = {}
+    for role in ("primary", "fast", "cyber"):
+        if role not in profile:
+            continue
+        info = profile[role]
+        limits = policy.geometry(info.get("context_input"), info.get("max_output"))
+        if limits["max_output"] is None:
+            raise ValueError("local profile is missing output geometry")
+        models["ailocal-" + role] = {**limits, "supports_function_calling": True}
+    return launch(origin, clients._master_key(), models, argv)

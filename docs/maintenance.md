@@ -32,6 +32,12 @@ Never fix a failing check by loosening it. Report exact commands, outcomes, omis
 
 **Promote.** Record candidate → evidence → accept/defer with a reason in the issue or PR; change only the canonical pin and regenerate; reinstall before restarting when package resources change; verify the running artifact matches the declaration; keep the previous pin as the rollback. Before pushing, run the credential sweep from Cadence's `security-review` skill. A documentation-only change is never presented as a validated dependency promotion.
 
+## Client-only compatibility evidence
+
+[REAL, 2026-12-20] On m5max, the v0.18.0 worktree used Codex 0.177.4, Claude Code 2.1.346 and OpenCode 2.5.1 against m2's existing DNS HTTPS gateway. Each client returned an unpredictable marker read from a scratch file. Direct streamed Responses, Anthropic Messages and Chat Completions requests completed. No server administration or trust-store changes were made. m3's configured endpoint resolved but refused its TCP connection. OpenCode 2.5.1's native provider is enabled explicitly; 2.6.5 was evaluated but had not met the seven-day age policy. The later OpenCode media-header redirect fix concerns custom media download headers; source review did not identify a route carrying this LiteLLM bearer key in those headers. Credentialed external-media workflows remain unverified.
+
+[APPROX, 2026-12-20] `tests/remote-client-fixture.py --installed --opencode` ran the built wheel and real clients against a scripted loopback HTTPS gateway. The fixture checked authentication, destination, alias, streamed tool calls and tool-result return, as well as key-variable removal from shell environments. The Claude test permitted only its exact harmless probe. A PATH-restricted rerun hid Docker, Ollama and LiteLLM executables; the Mac itself was not a clean machine. Private-CA trust, expired and mismatched certificates, redirects, bad authorization, missing models and rotation were exercised by fixtures. This is not a substitute for the full gate or a clean-machine installation.
+
 ## Out-of-gate suites
 
 These take minutes, load and unload models, must run alone, and assert nothing a human does not read.

@@ -176,7 +176,7 @@ def live() -> None:
         return run([sys.executable, "-m", "ailocal.checks.run", "check"], timeout=900,
                    env={**os.environ, **(env or {})}).returncode
 
-    unreachable, healthy = rc({"AILOCAL_PROXY": "http://127.0.0.1:1"}), rc()
+    unreachable, healthy = rc({"AILOCAL_PROXY": "http://127.0.0.1:1", "AILOCAL_LITELLM_PORT": "1"}), rc()
     check((unreachable, healthy) == (1, 0),
           "check exits 1 when the proxy is unreachable and 0 on the healthy install",
           f"unreachable={unreachable} healthy={healthy}")
