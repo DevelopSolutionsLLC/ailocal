@@ -19,6 +19,7 @@ Release policy and the meaning of each bump: [docs/maintenance.md](docs/maintena
 
 ### Fixed
 
+- `claude-local` passes the profile's context and output limits in its environment as well as in `settings.json` (#229). `claude --restricted` ignores that file and assumed a 200,000-token window.
 - Resolve supplied certificate DNS names with macOS LibreSSL when `openssl x509 -ext` is unavailable.
 - Pass the local Claude alias-validation credential to curl on stdin instead of in process arguments.
 
