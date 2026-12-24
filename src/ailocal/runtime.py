@@ -436,8 +436,14 @@ def cmd_start(argv: list[str]) -> int:
     if lan:
         from . import tls
         print(f"  LAN API      →  {tls.url(lan)}  (clients trust {tls.trust_note()})\n")
-    print("  Clients:  ailocal clients     (Claude Code, Codex, VS Code)")
+    print("  Clients:  ailocal clients     (Claude Code, Codex, VS Code, OpenCode)")
     print("  Inspect:  ailocal status")
+    # An upgrade of ailocal ends here and changes none of its tools (#234).
+    from .checks import render
+    from .checks.host import outdated_tools
+    if outdated := outdated_tools():
+        step("Supporting tools to upgrade")
+        render(outdated)
     return 0
 
 

@@ -19,7 +19,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from harness import REPO, Suite, run  # noqa: E402
 
-from ailocal import environment  # noqa: E402
+from ailocal import clients, environment, install, update  # noqa: E402
 from ailocal import policy as P  # noqa: E402
 from ailocal import tls  # noqa: E402
 from ailocal.checks import FAIL, PASS, WARN  # noqa: E402
@@ -131,8 +131,56 @@ def services() -> None:
           "listener that serves plain HTTP or TLS the ailocal CA does not verify (#126)", repr(outcomes))
 
 
+def outdated_tools() -> dict:
+    """Return each case where a supporting tool's upgrade is misreported."""
+    from ailocal import opencode
+    cask, formula = "/opt/homebrew/Caskroom/ollama-binary/0.40.22/ollama", "/opt/homebrew/Cellar/ollama/0.40.22/bin/ollama"
+    # version, patch selection, resolved binary, OpenCode release -> remedies
+    cases = {"old cask": ("0.40.22", "", cask, opencode.VERSION, ["brew upgrade --cask ollama-binary"]),
+             "old formula": ("0.40.22", "", formula, None, ["brew upgrade ollama && ailocal install"]),
+             "minimum": (H.OLLAMA_MINIMUM[0], "", cask, opencode.VERSION, []),
+             "newer": ("0.100.0", "", cask, None, []),
+             "patched": ("0.40.15-ailocal.1", "18631", cask, None, []),
+             "daemon down": (None, "", cask, None, []),
+             "another OpenCode": ("0.100.0", "", cask, "1.19.6", ["opencode2"])}
+    bad = {}
+    for label, (version, patched, real, client, want) in cases.items():
+        answer = {"return_value": {"version": version}} if version else {"side_effect": S.Unreachable("down")}
+        with patch.object(H, "http_json", **answer), patch.object(P, "ollama_patch_selection", return_value=patched), \
+                patch.object(P, "stock_ollama_binary", return_value=real), \
+                patch.object(opencode, "installed_version", return_value=client):
+            got = [r.remediation or "" for r in H.outdated_tools()]
+        if len(got) != len(want) or any(part not in text for part, text in zip(want, got)):
+            bad[label] = got
+    minimum = H.OLLAMA_MINIMUM[0]
+    for newest, running, want in (("0.40.23", "0.40.22", minimum), ("0.99.0", minimum, "0.99.0"), ("0.40.23", minimum, "")):
+        releases = [{"tag_name": f"v{v}", "published_at": "2026-01-01T00:00:00Z"}
+                    for v in (newest, P.ollama_patch_spec()["base_version"])]
+        with patch.object(S, "http_json", side_effect=lambda url, **_: {"version": running} if "/api/version" in url else releases), \
+                patch.object(P, "ollama_patch_selection", return_value=""), \
+                patch.object(P, "stock_ollama_binary", return_value=cask), \
+                patch.object(update, "advisory_fixes", return_value=([], "")):
+            notes = [n for n in update._ollama(update.LOCAL).notes if "upgrade it: brew" in n]
+        if len(notes) != bool(want) or want not in "".join(notes):
+            bad[f"update {newest} {running}"] = notes
+    with tempfile.TemporaryDirectory() as box, patch.dict(os.environ, {"ZDOTDIR": box}):
+        rows = {}
+        for text in (None, "alias x=y\n", "source configure.zsh  # ailocal-configure\n"):
+            if text is not None:
+                (Path(box) / ".zshrc").write_text(text)
+            with patch.object(clients, "present", side_effect=lambda name: name in ("claude", "opencode")), \
+                    patch.object(opencode, "installed_version", return_value="1.19.6"):
+                audit = install.client_audit()
+            rows[text] = ([r.remediation for r in audit if "does not load" in r.summary],
+                          [r.status for r in audit if "1.19.6" in r.summary])
+        unloaded = (["ailocal clients claude opencode"], [WARN])
+        if list(rows.values()) != [unloaded, unloaded, ([], [WARN])]:
+            bad["clients"] = rows
+    return bad
+
+
 def managed_ollama() -> None:
-    suite.section("managed Ollama runtime (#74)")
+    suite.section("managed Ollama runtime (#74) and supporting tools (#234)")
     with tempfile.TemporaryDirectory() as box:
         real = Path(box).resolve() / "Caskroom/ollama"  # lsof reports /private/var, not /var
         real.parent.mkdir()
@@ -171,8 +219,11 @@ def managed_ollama() -> None:
             patch.object(H, "command_output", lsof_ps):
         got["models dir"] = H._models_dir()
     want["models dir"] = "/daemon"
-    check(got == want, "only the selected Ollama binary listening on 11434 passes, anything else "
-          "fails with `ailocal install`, and the models dir is the listener's", repr(got))
+    misreported = outdated_tools()
+    check(got == want and not misreported,
+          "only the selected Ollama binary listening on 11434 passes, anything else fails with `ailocal install`, "
+          "and the models dir is the listener's; an Ollama below the minimum, any OpenCode but the required one and "
+          "a shell without the launchers are named with their fix", repr((got, misreported)))
 
 
 def commands() -> None:

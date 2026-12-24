@@ -1143,6 +1143,7 @@ def client_audit() -> list:
     """
     from . import clients as _clients
     from .checks import CheckResult, SKIP, WARN, passed
+    from .checks.host import check_opencode_release
 
     out: list = []
     # deployed_client_root, not config_root: equal only by default.
@@ -1183,7 +1184,10 @@ def client_audit() -> list:
                 configured = probe is not None and "opencode-local()" in probe.read_text(encoding="utf-8")
             except OSError:
                 configured = False
-            if configured:
+            release = check_opencode_release()
+            if release.status is WARN:
+                out.append(release)
+            elif configured:
                 out.append(passed("client", f"{label:14} configured"))
             else:
                 out.append(CheckResult("client", WARN, f"{label:14} installed but not configured",
@@ -1194,6 +1198,12 @@ def client_audit() -> list:
             out.append(CheckResult("client", WARN,
                                    f"{label:14} installed but not configured",
                                    str(probe), f"ailocal clients {name}"))
+
+    # `install --yes` leaves ~/.zshrc alone by design, so this is no warning.
+    shell = [name for name in ("claude", "codex", "opencode") if _clients.present(name)]
+    if shell and not _clients.shell_sourced():
+        out.append(CheckResult("client", SKIP, "~/.zshrc does not load " + ", ".join(f"{n}-local" for n in shell),
+                               remediation="ailocal clients " + " ".join(shell)))
 
     if unlaunched or not _clients.present("vscode"):
         return out

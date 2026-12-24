@@ -174,7 +174,7 @@ To move one: unpin, upgrade, `ailocal check`, pin again. Docker Desktop and VS C
 
 `ollama-binary` is Ollama's command-line release with no menu-bar app; ailocal runs its server under launchd and refuses to install while `/Applications/Ollama.app` exists. To switch from the app: `brew uninstall --cask ollama-app && brew install --cask ollama-binary`, then `ailocal install`; models stay in the shared store. Installs before #74 disabled the app's `com.ollama.ollama` login agent with a receipt at `~/Library/LaunchAgents/com.ailocal.ollama.restore.json`; install and teardown now re-enable it and delete the receipt (a one-release shim).
 
-To upgrade ailocal: `pipx install --force` the new release tag, then `ailocal start`. That regenerates the runtime; it does not change Ollama, models or pinned images.
+To upgrade ailocal: `pipx install --force` the new release tag, then `ailocal start`. That regenerates the runtime; it does not change Ollama, models or pinned images. ailocal never runs Homebrew, so finish with the tools it depends on: `ailocal start` and `ailocal check` name a stock Ollama below the minimum release and an OpenCode other than the required one, each with its upgrade command, and `ailocal update` compares Ollama with the newest release the seven-day rule allows. A pinned cask must be unpinned first. To keep another OpenCode for your own use, put the required release on `PATH` as `opencode2`; `opencode-local` prefers that name.
 
 ## Removing ailocal
 

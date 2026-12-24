@@ -289,6 +289,18 @@ _FINALIZE_LINE = (
     '    # ailocal-finalize')
 
 
+def _zshrc() -> Path:
+    return Path(os.environ.get("ZDOTDIR") or Path.home()) / ".zshrc"
+
+
+def shell_sourced() -> bool:
+    """Return whether ~/.zshrc loads the generated launchers."""
+    try:
+        return "# ailocal-configure" in _zshrc().read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return False
+
+
 def ensure_shell_sourcing() -> None:
     """Deploy the client home and add two idempotent ~/.zshrc lines.
 
@@ -308,7 +320,7 @@ def ensure_shell_sourcing() -> None:
         (cfg / hook).chmod(0o755)
     info(f"finalize.zsh / scratchpad-hook.sh / compact-hook.sh deployed to {cfg}")
 
-    rc = Path(os.environ.get("ZDOTDIR") or Path.home()) / ".zshrc"
+    rc = _zshrc()
     if not rc.exists():
         # No rc file yet: skipping would leave the wrappers unavailable.
         rc.touch()
@@ -1039,7 +1051,7 @@ def remove_client_writes(dry: bool = False) -> list[str]:
     verb = "would remove" if dry else "removed"
     lines: list[str] = []
 
-    rc = Path(os.environ.get("ZDOTDIR") or Path.home()) / ".zshrc"
+    rc = _zshrc()
     if rc.is_file():
         text = rc.read_text(encoding="utf-8")
         kept = [ln for ln in text.splitlines(keepends=True)

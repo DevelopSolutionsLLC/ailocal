@@ -9,12 +9,13 @@ import os
 import pathlib
 import shutil
 
-from . import PASS, WARN, CheckResult
+from . import PASS, SKIP, WARN, CheckResult
 from ailocal import policy as P
 from ailocal.primitives import command_output
-from .services import INSPECT_TIMEOUT, ollama_listener_pid, ollama_loaded
+from .services import INSPECT_TIMEOUT, OLLAMA, Unreachable, http_json, ollama_listener_pid, ollama_loaded
 
-
+#: Oldest stock Ollama to run, and why; raise it when an advisory is fixed.
+OLLAMA_MINIMUM = ("0.40.24", "it links the x/net fixed for GO-2026-7051")
 
 def check_env_file() -> CheckResult:
     """Check both env files; the hand-edited user file is the one loosened."""
@@ -45,6 +46,51 @@ def check_cli_tools() -> list[CheckResult]:
                                f"{tool} present" if found else f"{tool} CLI not found",
                                remediation=None if found else fix))
     return out
+
+
+def ollama_upgrade() -> str:
+    """Return the command that upgrades the stock Ollama on PATH."""
+    real = os.path.realpath(P.stock_ollama_binary())
+    if "/Caskroom/" in real:
+        return "brew upgrade --cask ollama-binary"
+    if "/Cellar/" in real:
+        return "brew upgrade ollama && ailocal install"  # no watcher restarts a formula
+    return "install a newer Ollama, then run ailocal install"
+
+
+def check_ollama_release() -> CheckResult:
+    """Check the running stock Ollama is not older than the minimum."""
+    from .. import version_policy
+    minimum, why = OLLAMA_MINIMUM
+    if P.ollama_patch_selection():
+        return CheckResult("ollama-release", SKIP, "patched Ollama selected; the stock minimum does not apply")
+    try:
+        running = version_policy.stable(str(http_json(f"{OLLAMA}/api/version").get("version") or ""))
+    except Unreachable:
+        running = ""
+    if not running:
+        return CheckResult("ollama-release", SKIP, "Ollama release unknown: the daemon named none")
+    if version_policy.key(running) < version_policy.key(minimum):
+        return CheckResult("ollama-release", WARN, f"Ollama {running} is older than {minimum}",
+                           f"{minimum} is the minimum because {why}", ollama_upgrade())
+    return CheckResult("ollama-release", PASS, f"Ollama {running} meets the minimum {minimum}")
+
+
+def check_opencode_release() -> CheckResult:
+    """Check OpenCode is the one release `opencode-local` starts."""
+    from .. import opencode
+    found = opencode.installed_version()
+    if found is None:
+        return CheckResult("client", SKIP, "OpenCode not installed (optional)")
+    if found != opencode.VERSION:
+        return CheckResult("client", WARN, f"OpenCode {found or 'release unknown'}: opencode-local needs {opencode.VERSION}",
+                           remediation=f"install OpenCode {opencode.VERSION}, named opencode2 to keep yours; see the guide")
+    return CheckResult("client", PASS, f"OpenCode {found} is the required release")
+
+
+def outdated_tools() -> list[CheckResult]:
+    """Return a warning for each supporting tool that needs an upgrade."""
+    return [r for r in (check_ollama_release(), check_opencode_release()) if r.status is WARN]
 
 
 def _models_dir() -> str:
@@ -109,6 +155,7 @@ def check_parallelism(context: int) -> CheckResult:
 def doctor_only_checks(primary_model: str, primary_context: int) -> list[CheckResult]:
     results = [check_env_file()]
     results += check_cli_tools()
+    results.append(check_ollama_release())
     results += check_model_store()
     results += [check_residency(primary_model),
                 check_parallelism(primary_context)]

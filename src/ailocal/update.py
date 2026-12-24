@@ -201,6 +201,7 @@ def _ollama(mode: str) -> Component:
                          notes=[f"patch.toml unreadable: {type(e).__name__}"])
     c = Component(name="ollama", declared=spec["base_version"], update_method="patch",
                   requires_restart=True, hold=str(spec.get("hold") or "").strip())
+    running_base = None
     if mode == LOCAL:
         try:
             c.installed = str(services.http_json(f"{services.OLLAMA}/api/version").get("version") or "")
@@ -238,6 +239,13 @@ def _ollama(mode: str) -> Component:
     if mine and when and when < vp.MIN_AGE:
         c.notes.append(f"the declared base was published {mine.published_at[:10]} and is eligible under the "
                        f"seven-day rule from {(datetime.now(timezone.utc) - when + vp.MIN_AGE):%Y-%m-%d}")
+    from .checks import host
+    # The candidate may still wait out the seven days below the minimum.
+    target = max(host.OLLAMA_MINIMUM[0], c.candidate or "0", key=vp.key)
+    if (running_base and not policy.ollama_patch_selection()
+            and vp.key(running_base.group(1)) < vp.key(target)):
+        c.notes.append(f"the running stock Ollama {running_base.group(1)} is older than {target}; "
+                       f"upgrade it: {host.ollama_upgrade()}")
     if c.state == AVAILABLE:
         c.notes.append("a newer base needs the reviewed patches re-applied and the native regression "
                        "re-run before it can be selected (docs/maintenance.md)")
