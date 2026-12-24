@@ -2,7 +2,7 @@
 
 Release policy and the meaning of each bump: [docs/maintenance.md](docs/maintenance.md#releasing).
 
-## v0.18.0 (unreleased, minor) — client-only connections and OpenCode
+## v0.18.0 (2026-12-24, minor) — client-only connections and OpenCode
 
 ### Security
 
