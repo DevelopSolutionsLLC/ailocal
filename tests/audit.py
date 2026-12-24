@@ -158,7 +158,22 @@ REL = vp.from_github([{"tag_name": "v0.40.17", "published_at": iso(1), "prerelea
                       {"tag_name": "v0.40.16-rc1", "published_at": iso(9), "prerelease": True},
                       {"tag_name": "v0.40.15", "published_at": iso(7), "prerelease": False},
                       {"tag_name": "v0.40.14", "published_at": iso(20), "prerelease": False}])
-check(vp.candidate(REL, now=NOW)[0] == "0.40.15",
-      "a release under seven full days old is never proposed (#106)", vp.candidate(REL, now=NOW))
+
+
+def admitted(patched):
+    """Return the candidate when an open-ended advisory names fix `patched`."""
+    advisory = ghsa(">= 1.86.0")
+    advisory["vulnerabilities"][0]["patched_versions"] = patched
+    with mock.patch.object(audit, "check", return_value=gh(advisory)):
+        fixed, _ = update.advisory_fixes(LITELLM)
+    releases = vp.from_github([{"tag_name": "v1.108.0", "published_at": iso(2)},
+                               {"tag_name": "v1.106.9", "published_at": iso(8)}])
+    return vp.candidate(releases, fixed, NOW)[0]
+
+
+got = vp.candidate(REL, now=NOW)[0], admitted("1.86.3"), admitted("1.107.1")
+check(got == ("0.40.15", "1.106.9", "1.108.0"),
+      "a release under seven full days old is proposed only for an advisory fix the "
+      "declared version lacks (#106, #222)", got)
 
 sys.exit(S.report())
