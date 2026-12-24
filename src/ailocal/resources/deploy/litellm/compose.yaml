@@ -33,9 +33,10 @@ services:
     # a commit. `ailocal check` gates the running build against
     # the validated version.
     #
-    # Pinned to 1.113.0 (published 2026-12-08), past the seven-day age gate on
-    # 2026-12-16 and outside GHSA-mr5r-2ffj-28wp, which let any key holder of
-    # 1.111.0 proxy requests to arbitrary hosts through /v1beta/agents (#193).
+    # Pinned to 1.114.2 (published 2026-12-19T02:37Z) before its seventh day
+    # under the security-release exception (#221): 1.113.0 matches 28 published
+    # advisories, one critical (GHSA-6g5v-v6mm-qqfv), and 1.114.2 matches only
+    # GHSA-mpqq-3cc5-fgh2 (read 2026-12-24).
     # After the 2026-10-21 supply-chain compromise v1.107.0 shipped a
     # credential stealer to PyPI and the floating tags (BerriAI/litellm#47826;
     # compromised digest sha256:1bbcb144…); a digest pin was never affected.
@@ -43,9 +44,9 @@ services:
     # a streamed /v1/responses web search returns 500 (BerriAI/litellm#42770,
     # open) unless tool_repair's async_post_call_success_deployment_hook
     # re-streams it first. Re-run the websearch probes before moving. Digest read
-    # from ghcr 2026-12-16 and verified keyless against BerriAI's
+    # from ghcr 2026-12-22 and verified keyless against BerriAI's
     # project-releaser release.yml identity, as the release notes give it.
-    image: ghcr.io/berriai/litellm:v1.113.0@sha256:fa0193a7d76e0c23df25d7dc1012724a18e833267242572001a7b470f4e1c982
+    image: ghcr.io/berriai/litellm:v1.114.2@sha256:bbd6a42197374609fba9da8ca2e4a48d96cae2c60662d94ecd4627fe3481bec3
     container_name: ${AILOCAL_LITELLM_CONTAINER:-ailocal-litellm}
     restart: unless-stopped
     mem_limit: 2g
@@ -91,7 +92,7 @@ services:
       # The version this stack was VALIDATED against. `ailocal check` compares
       # it to the running library and fails loudly on drift, so a floating tag or
       # a manual pull can never again leave docs and runtime disagreeing.
-      - AILOCAL_LITELLM_VERSION=1.113.0
+      - AILOCAL_LITELLM_VERSION=1.114.2
       # capability_registry.py — the Local Agent Gateway's registry (Phase A).
       - AILOCAL_REGISTRY=/app/config/registry.yaml
       # Phase D task negotiation: infer the tools a task needs from the first

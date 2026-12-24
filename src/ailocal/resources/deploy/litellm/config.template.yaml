@@ -110,7 +110,7 @@ litellm_settings:
     # Refuses `custom_llm_provider` and `api_key` in a request body: in 1.113.0
     # they let a key holder switch a route to the SAP provider and make the
     # proxy fetch any URL (GHSA-xxg4-3v2c-w2vc, #208). Before every other hook
-    # so nothing acts on a refused request. Remove with LiteLLM 1.114.0.
+    # so nothing acts on a refused request; retain until upstream is verified.
     - /app/config/hooks/request_guard.proxy_handler_instance
     # Client compatibility endpoints LiteLLM does not implement. Claude Code
     # derives auxiliary Anthropic-shaped probes from ANTHROPIC_BASE_URL, so they
