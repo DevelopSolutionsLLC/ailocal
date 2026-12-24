@@ -240,7 +240,7 @@ Proposed 2026-12-20 (#220).
 
 **Why arguments and not generated files.** Codex and Claude Code save settings into the same files a generator would own, so verifying those files refused every launch after the first saved setting. Arguments outrank them and need no ownership rule. Codex marks `-c` as deprecated, but a profile file ranks below a trusted project's configuration, which could then move the key.
 
-**OpenCode.** Version 2.5.1 enables its native LiteLLM provider explicitly and pins the provider's own transport package to avoid a startup race when discovery is slow. A standalone private server imports the key through stdin into a temporary credential store, keeping key variables out of tool environments. The same-user file-access limitation and temporary history are documented in the guide.
+**OpenCode.** Version 2.6.1 enables its native LiteLLM provider explicitly and pins the provider's own transport package to avoid a startup race when discovery is slow. A standalone private server imports the key through stdin into a temporary credential store, keeping key variables out of tool environments. The same-user file-access limitation and temporary history are documented in the guide.
 
 **Evidence and limits.** `tests/remote-client-fixture.py` runs the real clients against a scripted private-CA gateway while project and saved settings try to redirect them. Dated results are in [maintenance.md](maintenance.md#client-only-compatibility-evidence).
 

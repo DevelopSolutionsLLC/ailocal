@@ -22,7 +22,7 @@ import json, os, sys
 env = os.environ
 if sys.argv[1:] == ["--version"]:
     assert "LITELLM_API_KEY" not in env
-    print("opencode v2.5.1")
+    print("opencode v2.6.1")
     sys.exit()
 if sys.argv[1:] == ["--standalone", "auth", "import"]:
     data = json.load(sys.stdin)
@@ -49,7 +49,7 @@ sys.exit(17)
 SLEEPER = """#!PYTHON_FIXTURE
 import os, signal, sys, time
 if sys.argv[1:] == ["--version"]:
-    print("2.5.1"); sys.exit()
+    print("2.6.1"); sys.exit()
 if "import" in sys.argv:
     open(os.path.join(os.environ["XDG_DATA_HOME"] + ".db"), "w").write(sys.stdin.read())
     print("Imported 1 credential", file=sys.stderr); sys.exit()

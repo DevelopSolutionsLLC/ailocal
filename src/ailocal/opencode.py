@@ -20,8 +20,8 @@ from . import policy
 from .remote import client_environment, gateway_origin, validate_key
 
 # Isolation depends on the CLI passing project=false to ConfigDiscovery.
-# https://github.com/anomalyco/opencode/blob/v2.5.1/packages/cli/src/server-process.ts
-VERSION = "2.5.1"
+# https://github.com/anomalyco/opencode/blob/v2.6.1/packages/cli/src/server-process.ts
+VERSION = "2.6.1"
 
 
 def config(origin: str, models: dict[str, dict[str, Any]]) -> dict[str, Any]:

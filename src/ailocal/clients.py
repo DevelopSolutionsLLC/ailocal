@@ -29,7 +29,7 @@ CLIENTS: dict[str, tuple[str, str]] = {
     "claude": ("Claude Code", "brew install --cask claude-code"),
     "codex":  ("Codex CLI",   "brew install --cask codex"),
     "vscode": ("VS Code",     "brew install --cask visual-studio-code"),
-    "opencode": ("OpenCode",  "install OpenCode 2.5.1; see the guide"),
+    "opencode": ("OpenCode",  "install OpenCode 2.6.1; see the guide"),
 }
 
 

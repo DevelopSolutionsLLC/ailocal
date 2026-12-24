@@ -14,7 +14,7 @@ Setup authenticates `/v1/models` and `/model/info`, requires an `ailocal-primary
 |---|---|---|---|
 | `codex-local` | 0.177.4 or newer | all of Codex's | kept in `remote/codex` |
 | `claude-local` | 2.1.346 or newer | all of Claude Code's | kept in `remote/claude`; project `.claude/settings.json` files are not loaded |
-| `opencode-local` | exactly 2.5.1 | none, or `run 'prompt'` | temporary, deleted at exit |
+| `opencode-local` | exactly 2.6.1 | none, or `run 'prompt'` | temporary, deleted at exit |
 
 Every session starts on `ailocal-primary`; choose another model with `--model` or `/model`. Machine-managed Codex or Claude policy outranks the launcher, and OpenCode refuses to start where such policy exists.
 
@@ -22,7 +22,7 @@ The launchers pass your environment on to the client and its tools, without `ANT
 
 The gateway key is kept out of the environment of the tools a client runs. It is not isolated from other programs running as you, which can read the connection record or OpenCode's temporary store. OpenCode's store is deleted when it exits, and when the launcher receives a hang-up or termination signal; after a forced kill (`SIGKILL`) or a crash, delete `ailocal-opencode-*` from `$TMPDIR` yourself. Tools started by OpenCode see temporary XDG directories, so a `gh` sign-in or `~/.config/git` settings are not visible to them.
 
-For Apple Silicon, the [OpenCode 2.5.1 release](https://github.com/anomalyco/opencode/releases/tag/v2.5.1) supplies `opencode-darwin-arm64.zip` with SHA-256 `f24bb17c7176a9064827b5098d953583aed4df89b01432ae99abfe3e6068e5ca`. Startup `AGENTS.md` files are passed explicitly because project configuration discovery is disabled; nested files found later are not read. Do not configure credentials in custom media-download headers with 2.5.1: 2.6.0 changed how they cross origins.
+For Apple Silicon, the [OpenCode 2.6.1 release](https://github.com/anomalyco/opencode/releases/tag/v2.6.1) supplies `opencode-darwin-arm64.zip` with SHA-256 `9e7a7088b10584442031523d6881a105f9b8cf290ff2dab3bb1f28ee1876c7b9`. Startup `AGENTS.md` files are passed explicitly because project configuration discovery is disabled; nested files found later are not read. Do not configure credentials in custom media-download headers with 2.6.1: 2.6.0 changed how they cross origins.
 
 The existing VS Code provider remains a full-install integration. Client-only setup does not configure or replace VS Code's separately stored credentials. Client-only mode does not advertise the local research or delegation MCP servers and does not publish a Cadence integration contract. Cadence remains optional; its managed client instructions are therefore not automatically installed into these new remote roots.
 
