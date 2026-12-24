@@ -40,46 +40,27 @@ def _read_key() -> str:
     return sys.stdin.readline(4099).rstrip("\r\n")
 
 
-def _preflight(state: Path, origin: str, ca: Path | None) -> tuple[Path | None, str | None]:
-    """Reject mode changes before prompting, including in a dry run."""
-    for marker in ("env", "active-profile", "install-manifest.json", "litellm"):
-        candidate = state / marker
-        if candidate.exists() or candidate.is_symlink():
-            raise ValueError("local installation state exists; use separate client-only roots")
-    expected_digest = None
-    directory = state / "remote"
-    if directory.is_symlink():
-        raise ValueError("remote state must not be a symlink")
-    connection = directory / "connection.json"
-    if connection.exists() or connection.is_symlink():
-        record = remote.read_record(connection)
-        if record["origin"] != origin:
-            raise ValueError("saved credential is bound to another gateway")
-        if ca is None and record.get("ca_bundle"):
-            ca = Path(record["ca_bundle"])
-            expected_digest = record.get("ca_sha256")
-    if ca is not None and not ca.is_file():
-        raise ValueError("CA bundle must be a regular file")
-    return ca, expected_digest
-
-
 def main(argv: list[str]) -> int:
     """Handle install --client-only with the CLI lifecycle lock on writes."""
     args = _arguments(argv)
     try:
         origin = remote.gateway_origin(args.endpoint[0])
         state = policy.state_root()
-        ca, expected_digest = _preflight(state, origin, args.ca_file[0] if args.ca_file else None)
+        ca = args.ca_file[0] if args.ca_file else None
+        # Before the prompt, so nobody types a key that cannot be saved.
+        remote.check_state(state, origin)
+        if ca is not None and not ca.is_file():
+            raise ValueError("CA bundle must be a regular file")
         if args.dry_run:
             print(f"Would verify {origin} and save a private client-only connection. No requests or writes.")
             return 0
         key = _read_key()
-        models = remote.prepare_connection(state, origin, key, ca_bundle=ca, expected_ca_sha256=expected_digest)
+        models = remote.prepare_connection(state, origin, key, ca_bundle=ca)
     except (EOFError, getpass.GetPassWarning):
         print("Could not read a hidden gateway key. Supply it on stdin.", file=sys.stderr)
         return 1
-    except (OSError, UnicodeError):
-        print("Cannot read input or access the gateway connection or CA file.", file=sys.stderr)
+    except (OSError, UnicodeError) as exc:
+        print(f"Cannot read input, the gateway connection or the CA file: {exc}", file=sys.stderr)
         return 1
     except ValueError as exc:
         print(f"Client-only installation failed: {exc}", file=sys.stderr)

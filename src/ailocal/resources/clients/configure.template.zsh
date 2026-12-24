@@ -98,7 +98,8 @@ claude-local() {
   # API_TIMEOUT_MS = LiteLLM `timeout: 900`: cold prefill is super-linear, so
   # client and proxy must agree. 1M context off: backends cap at num_ctx.
   (
-    export "${slots[@]}"
+    # With no arguments `export` prints every variable, the key included.
+    (( ${#slots} )) && export "${slots[@]}"
     export CLAUDE_CONFIG_DIR="$cfg/claude" ANTHROPIC_BASE_URL="$base"
     export ANTHROPIC_API_KEY="$key" LOCAL_AGENT_CALLER=local
     export CLAUDE_CODE_DISABLE_1M_CONTEXT=1 ENABLE_TOOL_SEARCH="${AILOCAL_TOOL_SEARCH:-true}"

@@ -98,19 +98,35 @@ def main():
         root = Path(box)
         state = root / "state"
         path = state / "remote/connection.json"
-        expired = certificate(root / "expired", expired=True)
-        with gateway(expired) as (origin, server):
-            suite.check(rejected(lambda: remote.prepare_connection(state, origin, KEY, ca_bundle=expired),
-                                 "gateway TLS certificate verification failed")
-                        and not server.requests and not path.exists(),
-                        "an expired trusted certificate fails before any HTTP or credential write")
-
         ca = certificate(root / "trusted")
+        expired = certificate(root / "expired", expired=True)
+        empty = root / "empty.pem"
+        empty.write_text("# José: no certificate here\n", encoding="utf-8")
+        verification = "gateway TLS certificate verification failed"
+
+        def refused(origin, bundle, reason):
+            return (rejected(lambda: remote.prepare_connection(state, origin, KEY, ca_bundle=bundle), reason)
+                    and not state.exists())
+
+        with gateway(expired) as (origin, server):
+            out_of_date = refused(origin, expired, verification) and not server.requests
+        with gateway(ca) as (origin, server):
+            untrusted = (refused(origin, None, verification)
+                         and refused(origin.replace("localhost", "127.0.0.1"), ca, verification)
+                         and refused(origin, empty, "gateway CA bundle cannot be loaded")
+                         and refused(origin, root / "expired/index", "gateway CA bundle cannot be loaded")
+                         and refused(origin, ca.with_name("key.pem"), "CA bundle must not contain private keys")
+                         and not server.requests)
+        suite.check(out_of_date and untrusted,
+                    "an expired, unknown or mismatched certificate fails before any HTTP or write")
+
         with gateway(ca) as (origin, server):
             def setup(key=KEY):
                 remote.prepare_connection(state, origin, key, ca_bundle=ca)
 
-            setup()
+            # A proxy from the environment would see where the key goes.
+            with patch.dict("os.environ", {"HTTPS_PROXY": "http://127.0.0.1:9", "https_proxy": "http://127.0.0.1:9"}):
+                setup()
             original = path.read_bytes()
             redirects = []
             for code in (301, 302, 303, 307, 308):
@@ -141,24 +157,21 @@ def main():
             suite.check(missing and incomplete and timed_out and path.read_bytes() == original,
                         "missing aliases, incomplete geometry and simulated timeouts preserve state")
 
-            approved = remote.read_record(path)
-            server.requests.clear()
-            with remote.approved_ca(approved) as snapshot:
-                before = ca.read_bytes()
-                ca.write_bytes(expired.read_bytes())
-                intact = snapshot != ca and snapshot.read_bytes() == before
-            changed = rejected(lambda: remote.prepare_connection(
-                state, origin, KEY, ca_bundle=ca, expected_ca_sha256=approved["ca_sha256"]),
-                "gateway CA bundle changed; explicitly select it to renew trust")
-            preserved = not server.requests and path.read_bytes() == original
-            ca.write_bytes(before + certificate(root / "additional").read_bytes())
+            copy = path.with_name("ca.pem")
+            trusted = ca.read_bytes()
+            ca.write_bytes(expired.read_bytes())
             server.aliases = [PRIMARY]
+            setup_again = remote.prepare_connection(state, origin, KEY)
+            independent = copy.read_bytes() == trusted and PRIMARY in setup_again
+            ca.write_bytes(trusted + certificate(root / "additional").read_bytes())
             setup()
-            renewed = remote.read_record(path)
-            suite.check(intact and not snapshot.exists() and changed and preserved
-                        and renewed["ca_sha256"] != approved["ca_sha256"]
-                        and server.requests == ["/v1/models", "/model/info"],
-                        "changed CA requires explicit approval and fresh discovery, active snapshot stays intact")
+            renewed = copy.read_bytes() == ca.read_bytes() and copy.stat().st_mode & 0o777 == 0o600
+            copy.unlink()
+            missing_copy = rejected(lambda: remote.prepare_connection(state, origin, KEY),
+                                    f"{copy} is missing; repeat client-only setup with --ca-file")
+            suite.check(independent and renewed and missing_copy,
+                        "setup keeps its own CA copy, replaces it on request and never falls back to public trust",
+                        f"{independent=} {renewed=} {missing_copy=}")
     return suite.report()
 
 

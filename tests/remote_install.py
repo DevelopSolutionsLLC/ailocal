@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from contextlib import redirect_stderr, redirect_stdout
 from io import StringIO
-import hashlib
 import os
 from pathlib import Path
 import sys
@@ -39,7 +38,7 @@ def main():
         state = root / "state"
         connection = state / "remote" / "connection.json"
         ca = root / "fixture.pem"
-        ca.touch()
+        ca.write_bytes(b"public CA")
         overrides = {name: str(root / name) for name in ("AILOCAL_CONFIG", "AILOCAL_CLIENTS", "AILOCAL_RUNTIMES",
                                                          "ZDOTDIR", "CLAUDE_CONFIG_DIR", "CODEX_HOME", "AILOCAL_VSCODE_USER")}
         with patch.dict(os.environ, {**overrides, "AILOCAL_STATE": str(state)}), \
@@ -64,19 +63,15 @@ def main():
             rotated = remote.read_record(connection)
             suite.check(first[0] == repeated[0] == 0 and saved["key"] == "sk-fixture"
                         and rotated["key"] == "sk-rotated" and rotated["origin"] == ORIGIN
-                        and rotated["ca_bundle"] == str(ca.resolve()) and rotated["models"] == MODELS
-                        and discover.call_args.kwargs["ca_bundle"].name == "ca.pem"
-                        and rotated["ca_sha256"] == hashlib.sha256(ca.read_bytes()).hexdigest()
+                        and rotated["private_ca"] and rotated["models"] == MODELS
+                        and discover.call_args.kwargs["ca_pem"] == ca.read_bytes()
                         and connection.stat().st_mode & 0o777 == 0o600,
                         "same gateway rotation preserves CA and writes the verified record privately")
             before = connection.read_bytes()
-            ca.write_bytes(b"changed CA")
             discover.reset_mock()
-            changed_ca_refused = invoke(ARGS)[0] == 1 and not discover.called and connection.read_bytes() == before
-            ca.write_bytes(b"")
             refused = invoke(ARGS[:-1] + ["https://different.example.test"]) == (1, 0)
             invalid_key = invoke(ARGS, "sk-invalid key")[0] == 1
-            suite.check(refused and invalid_key and changed_ca_refused and not discover.called and connection.read_bytes() == before,
+            suite.check(refused and invalid_key and not discover.called and connection.read_bytes() == before,
                         "origin changes and invalid keys cannot trigger discovery or replace credentials")
             discover.side_effect = ValueError("gateway rejected authentication")
             suite.check(invoke(ARGS, "sk-wrong")[0] == 1 and connection.read_bytes() == before

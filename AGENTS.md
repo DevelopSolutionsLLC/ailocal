@@ -17,7 +17,7 @@ ailocal runs Claude Code, Codex CLI, OpenCode and VS Code Copilot Chat against m
 | `src/ailocal/resources/` | shipped assets — `deploy/` and `clients/` are read IN PLACE from the package; only `profiles/` is copied out |
 | `src/ailocal/policy.py` | the only reader of any of the above |
 | `src/ailocal/remote.py` | client-only endpoint, protected connection and gateway metadata |
-| `src/ailocal/remote_owned.py` | ownership and safe updates of remote client configuration |
+| `src/ailocal/remote_launch.py` | client-only launch of Codex and Claude, routed by arguments and environment |
 | `src/ailocal/opencode.py` | isolated OpenCode native LiteLLM integration |
 
 Two words, one meaning each: a **role** is a section of a profile (`[primary]`, `[fast]`, `[cyber]`, `[completion]`); a **capability** is the served alias of that role, `ailocal-<role>`, which clients and the proxy name. `ailocal install --profile <tier>` names the profile for a tier (`16gb`, `32gb`, `64gb`, `128gb`).

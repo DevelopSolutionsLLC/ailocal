@@ -7,14 +7,17 @@ from pathlib import Path
 import pwd
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
 import uuid
+from collections.abc import Iterator
+from contextlib import contextmanager
 from typing import Any
 
 from . import policy
-from .remote import gateway_origin, validate_key
+from .remote import client_environment, gateway_origin, validate_key
 
 # Isolation depends on the CLI passing project=false to ConfigDiscovery.
 # https://github.com/anomalyco/opencode/blob/v2.5.1/packages/cli/src/server-process.ts
@@ -47,7 +50,11 @@ def config(origin: str, models: dict[str, dict[str, Any]]) -> dict[str, Any]:
                          "capabilities": {"tools": tools}}
     if "ailocal-primary" not in entries:
         raise ValueError("OpenCode needs ailocal-primary")
+    # OpenCode picks a small model by hosted family names, so it would title
+    # every session on the primary.
+    agents = {"title": {"model": "litellm/ailocal-fast"}} if "ailocal-fast" in entries else {}
     return {
+        "agents": agents,
         "model": "litellm/ailocal-primary", "share": "disabled", "update": "disable",
         "experimental": {"litellm": True},
         "providers": {"litellm": {"package": "@opencode/ai/providers/openai-compatible",
@@ -76,8 +83,6 @@ def _instructions(cwd: Path) -> list[str]:
         if directory == Path.home() and directory != cwd:
             break
         path = directory / "AGENTS.md"
-        if path.is_symlink():
-            raise ValueError("symbolic-link project instructions cannot be isolated")
         if path.is_file():
             text = str(path)
             if "{" in text or "}" in text or any(ord(char) < 32 for char in text):
@@ -86,6 +91,50 @@ def _instructions(cwd: Path) -> list[str]:
         if (directory / ".git").exists():
             break
     return list(reversed(found))
+
+
+@contextmanager
+def _unwind_on_signal() -> Iterator[None]:
+    """Turn the first termination signal into an exit that runs cleanup.
+
+    The default action would end this process at once and leave the key in
+    OpenCode's database.
+    """
+    def stop(number: int, _frame: object) -> None:
+        for each in previous:
+            signal.signal(each, _ignore)
+        raise SystemExit(128 + number)
+
+    previous = {each: signal.getsignal(each) for each in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)}
+    for each in previous:
+        signal.signal(each, stop)
+    try:
+        yield
+    finally:
+        for each, handler in previous.items():
+            signal.signal(each, handler)
+
+
+def _ignore(_number: int, _frame: object) -> None:
+    """Do nothing; unlike SIG_IGN, a child does not inherit this handler."""
+
+
+def _supervise(command: list[str], env: dict[str, str]) -> int:
+    """Run the client to its end and return a shell-style exit status."""
+    # The terminal sends Ctrl-C to the client too, which decides what it means.
+    signal.signal(signal.SIGINT, _ignore)
+    child = subprocess.Popen(command, env=env)
+    try:
+        status = child.wait()
+    except SystemExit as stopped:
+        child.send_signal(int(str(stopped.code)) - 128)
+        try:
+            child.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            child.kill()
+            child.wait()
+        raise
+    return 128 - status if status < 0 else status
 
 
 def launch(origin: str, key: str, models: dict[str, dict[str, Any]], argv: list[str],
@@ -107,10 +156,9 @@ def launch(origin: str, key: str, models: dict[str, dict[str, Any]], argv: list[
     binary = shutil.which("opencode2") or shutil.which("opencode")
     if not binary:
         raise ValueError(f"install @opencode/cli@{VERSION} to use OpenCode")
-    with tempfile.TemporaryDirectory(prefix="ailocal-opencode-") as folder:
+    with _unwind_on_signal(), tempfile.TemporaryDirectory(prefix="ailocal-opencode-") as folder:
         root = Path(folder)
-        env = {k: os.environ[k] for k in ("PATH", "HOME", "TERM", "COLORTERM", "SHELL",
-                                          "USER", "LANG", "LC_ALL", "TMPDIR") if k in os.environ}
+        env = client_environment()
         for name in ("CONFIG", "CACHE", "DATA", "STATE"):
             env[f"XDG_{name}_HOME"] = str(root / name.lower())
         env.update(OPENCODE_CONFIG_DIR=str(root / "config" / "opencode"),
@@ -134,7 +182,7 @@ def launch(origin: str, key: str, models: dict[str, dict[str, Any]], argv: list[
             raise ValueError("OpenCode credential import failed")
         if ca_bundle is not None:
             env["NODE_EXTRA_CA_CERTS"] = str(ca_bundle.resolve(strict=True))
-        return subprocess.run([binary, "--standalone", *argv], env=env).returncode
+        return _supervise([binary, "--standalone", *argv], env)
 
 
 def launch_local(argv: list[str]) -> int:

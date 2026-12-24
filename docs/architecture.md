@@ -2,12 +2,11 @@
 
 How a request moves through the running system, what an install writes, and what is protected. The repository map, root ownership and engineering invariants are in [AGENTS.md](../AGENTS.md); the decisions behind this design are in [decisions.md](decisions.md).
 
-
 ## Client-only connections
 
-Client-only mode keeps the gateway origin, credential, CA fingerprint and authenticated advertised model geometry together in a private state record. The operator supplies an HTTPS origin and a public CA bundle when needed. The client verifies the gateway certificate and hostname, refuses redirects, and checks model aliases and geometry before writing the record. Launches verify a fresh private copy of the approved CA and reject changes to model metadata until setup is repeated. This path neither provisions the inference stack nor creates an audit claim about the remote server.
+Client-only mode keeps one private record, `state/remote/connection.json`: the gateway's HTTPS origin, its key, and the model limits it advertised at setup. A private CA is copied beside it as `ca.pem`. Setup and `ailocal check` verify the certificate and host name, refuse redirects and environment proxies, and read `/v1/models` and `/model/info`. This path provisions no inference service and makes no audit claim about the gateway.
 
-Codex and Claude use separate generated client roots; their credentials are process-scoped and generated config contains no key. Client argument overrides are restricted and machine or project configuration that could change the endpoint is refused. OpenCode uses its native LiteLLM provider, a private standalone server, and an ephemeral credential store and session root. That store is accessible to processes running as the same user. Client-only mode currently publishes no Cadence contract and leaves VS Code's provider untouched.
+A launch reads the record and requests nothing. Codex gets its routing as `-c` overrides and Claude Code as environment variables plus `--settings`, both of which outrank project files and anything the client saved, so ailocal writes no configuration into their roots. Both replace the launcher process. OpenCode runs under the launcher, which deletes its temporary credential store when it ends. Every client keeps the caller's environment except provider routing, provider credentials, proxies and trust overrides. Client-only mode publishes no Cadence contract and leaves VS Code's provider untouched.
 
 ## Overview
 

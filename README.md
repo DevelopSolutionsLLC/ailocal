@@ -1,12 +1,10 @@
 # ailocal
 
-Run Claude Code, Codex CLI and VS Code Copilot Chat against local models on your Mac. ailocal serves models through Ollama behind an OpenAI- and Anthropic-compatible proxy on `127.0.0.1:4000`, picks models that fit your memory, verifies every download against a pinned hash, and configures each supported client it finds. Nothing leaves your machine unless the agent searches the web or a public documentation service.
+Run Claude Code, Codex CLI, OpenCode and VS Code Copilot Chat against local models on your Mac. ailocal serves models through Ollama behind an OpenAI- and Anthropic-compatible proxy on `127.0.0.1:4000`, picks models that fit your memory, verifies every download against a pinned hash, and configures each supported client it finds. Nothing leaves your machine unless the agent searches the web or a public documentation service.
 
 **Full-install requirements:** macOS on Apple Silicon, 16 GB unified memory, [Homebrew](https://brew.sh). Allow 10–55 GB for models, depending on tier. Client-only mode does not install or size local models.
 
 ## Connect to an existing gateway
-
-Client-only mode is introduced in the unreleased v0.18.0 worktree; the published v0.17.4 install command below does not provide it. Install a built v0.18.0 wheel into a separate virtual environment before using these commands.
 
 Client-only mode configures a Mac to use an existing HTTPS LiteLLM gateway without installing Docker, Ollama, models, or a local proxy. The gateway must advertise `ailocal-primary` and its model geometry through `/v1/models` and `/model/info`. Use a DNS name covered by the server certificate. A pfSense-issued public CA bundle can be supplied with `--ca-file`; no system trust changes are needed.
 
@@ -23,7 +21,7 @@ command claude-local
 command opencode-local
 ```
 
-Omit `--ca-file` when the gateway certificate verifies with the client runtime's default trust. Setup reads the gateway key at a hidden prompt or from stdin; do not put it in command arguments. Re-run setup with the key to rotate it. A changed CA bundle requires explicitly selecting the bundle again. `command` bypasses existing same-named shell functions on a Mac that also has local launchers. `ailocal teardown` removes the client-only credential and unmodified owned files; existing local services are not touched. See the [client-only guide](docs/guide.md#client-only-mode) for version boundaries and migration details.
+Omit `--ca-file` when the gateway certificate verifies with the client runtime's default trust. Setup reads the gateway key at a hidden prompt or from stdin, never from an argument, and keeps its own copy of the CA bundle. Repeat setup to rotate the key, to renew the CA (with `--ca-file`), or after `ailocal check` reports that the gateway's models changed. `command` bypasses existing same-named shell functions on a Mac that also has local launchers. `ailocal teardown` removes the credential, the CA copy and unedited launchers; local services are not touched. The [client-only guide](docs/guide.md#client-only-mode) lists the client versions and the limits.
 
 ## Install
 

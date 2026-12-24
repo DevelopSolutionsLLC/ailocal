@@ -5,10 +5,22 @@ Credentials must be scoped to a canonical origin before any request is made.
 from __future__ import annotations
 
 import ipaddress
+import json
+import os
 import re
+import stat
+import tempfile
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
+
+from . import policy
+
+_ROUTING_PREFIXES = ("ANTHROPIC_", "CLAUDE", "OPENAI_", "CODEX_", "OPENCODE", "LITELLM_", "AILOCAL_")
+_ROUTING_NAMES = frozenset((
+    "NODE_OPTIONS", "NODE_EXTRA_CA_CERTS", "NODE_TLS_REJECT_UNAUTHORIZED", "NODE_USE_ENV_PROXY",
+    "NODE_USE_SYSTEM_CA", "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY",
+    "SSL_CERT_FILE", "SSL_CERT_DIR", "REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE"))
 
 
 def gateway_origin(value: str) -> str:
@@ -57,112 +69,140 @@ def validate_key(key: str) -> str:
     return key
 
 
-def _private_directory(path: Path) -> None:
-    import os
-    import stat
+def client_environment() -> dict[str, str]:
+    """Return the caller's environment without provider routing or credentials.
 
-    directory = Path(path)
-    info = directory.lstat()
+    A hosted token or proxy left in place would reach the gateway, or move the
+    gateway key somewhere else.
+    """
+    return {name: value for name, value in os.environ.items()
+            if not name.startswith(_ROUTING_PREFIXES) and name.upper() not in _ROUTING_NAMES}
+
+
+def connection_path(state_root: Path) -> Path:
+    """Return where a state root keeps its gateway record."""
+    return Path(state_root) / "remote" / "connection.json"
+
+
+def private_directory(path: Path, *, create: bool = False) -> Path:
+    """Require a directory only this user can enter, creating it on request."""
+    path = Path(path)
+    if create:
+        path.mkdir(mode=0o700, parents=True, exist_ok=True)
+    info = path.lstat()
     if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
-        raise ValueError("remote connection directory must be private and owned by this user")
+        raise ValueError(f"{path} must be a directory private to you (mode 0700)")
+    return path
 
 
-def read_record(path: Path) -> dict[str, Any]:
-    """Read an endpoint-bound connection from a private regular file."""
-    import json
-    import os
-    import stat
-
-    path = Path(path)
-    _private_directory(path.parent)
-    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | os.O_NONBLOCK
-    fd = os.open(path, flags)
+def write_private(path: Path, data: bytes, mode: int = 0o600) -> None:
+    """Replace a file atomically; a reader never sees a partial credential."""
+    fd, temp = tempfile.mkstemp(prefix=".ailocal-", dir=path.parent)
     try:
-        info = os.fstat(fd)
-        if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid()
-                or info.st_mode & 0o077 or info.st_size > 16384):
-            raise ValueError("remote connection file must be private and owned by this user")
-
-        def unique(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
-            result = {}
-            for name, value in pairs:
-                if name in result:
-                    raise ValueError("invalid remote connection file")
-                result[name] = value
-            return result
-
-        with os.fdopen(fd, "r", encoding="utf-8") as stream:
-            fd = -1
-            try:
-                data = json.load(stream, object_pairs_hook=unique)
-            except (UnicodeError, json.JSONDecodeError):
-                raise ValueError("invalid remote connection file") from None
-    finally:
-        if fd != -1:
-            os.close(fd)
-    if not isinstance(data, dict) or type(data.get("version")) is not int or data["version"] != 1:
-        raise ValueError("invalid remote connection file")
-    origin, key = data.get("origin"), data.get("key")
-    if not isinstance(origin, str) or not isinstance(key, str) or gateway_origin(origin) != origin:
-        raise ValueError("invalid remote connection file")
-    validate_key(key)
-    ca = data.get("ca_bundle")
-    if ca is not None and (not isinstance(ca, str) or not Path(ca).is_absolute()):
-        raise ValueError("invalid remote connection file")
-    digest = data.get("ca_sha256")
-    if ca is not None and (not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest)):
-        raise ValueError("invalid remote connection file")
-    if ca is None and digest is not None:
-        raise ValueError("invalid remote connection file")
-    models = data.get("models")
-    if models is not None and not isinstance(models, dict):
-        raise ValueError("invalid remote connection file")
-    return data
-
-
-def read_connection(path: Path) -> tuple[str, str]:
-    """Read the endpoint and key without exposing other saved state."""
-    data = read_record(path)
-    return data["origin"], data["key"]
-
-
-def write_connection(path: Path, origin: str, key: str, *, ca_bundle: Path | None = None,
-                     models: dict[str, dict[str, Any]] | None = None,
-                     ca_sha256: str | None = None) -> None:
-    """Atomically save a credential; rotation cannot change its origin."""
-    import json
-    import os
-    import tempfile
-
-    path = Path(path)
-    origin, key = gateway_origin(origin), validate_key(key)
-    if ca_bundle is not None and not ca_bundle.is_absolute():
-        raise ValueError("CA bundle path must be absolute")
-    directory = path.parent
-    directory.mkdir(mode=0o700, parents=True, exist_ok=True)
-    _private_directory(directory)
-    if path.exists() or path.is_symlink():
-        previous, _ = read_connection(path)
-        if previous != origin:
-            raise ValueError("the saved key is bound to another gateway; remove it before changing endpoint")
-    fd, temp = tempfile.mkstemp(prefix=".connection-", dir=directory)
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as stream:
-            json.dump({"version": 1, "origin": origin, "key": key,
-                       "ca_bundle": str(ca_bundle) if ca_bundle is not None else None,
-                       "ca_sha256": ca_sha256, "models": models}, stream)
+        with os.fdopen(fd, "wb") as stream:
+            stream.write(data)
             stream.flush()
             os.fsync(stream.fileno())
+        os.chmod(temp, mode)
         os.replace(temp, path)
     finally:
         if os.path.exists(temp):
             os.unlink(temp)
 
 
-def _fetch_json(origin: str, key: str, path: str, ca_bundle: Path | None) -> Any:
+def _parse_json(text: str | bytes, problem: str) -> Any:
+    """Parse JSON, refusing repeated fields: parsers disagree on which wins."""
+    def unique(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+        result = dict(pairs)
+        if len(result) != len(pairs):
+            raise ValueError(problem)
+        return result
+
+    try:
+        return json.loads(text, object_pairs_hook=unique)
+    except (UnicodeError, json.JSONDecodeError, RecursionError):
+        raise ValueError(problem) from None
+
+
+def read_record(path: Path) -> dict[str, Any]:
+    """Read an endpoint-bound connection from a private regular file."""
+    path = Path(path)
+    private_directory(path.parent)
+    with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as stream:
+        info = os.fstat(stream.fileno())
+        if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid()
+                or info.st_mode & 0o077 or info.st_size > 16384):
+            raise ValueError(f"{path} must be a file private to you (mode 0600)")
+        text = stream.read()
+    problem = f"{path} is not a valid connection record; run `ailocal teardown`, then repeat client-only setup"
+    data = _parse_json(text, problem)
+    if (not isinstance(data, dict) or type(data.get("version")) is not int or data["version"] != 1
+            or not isinstance(data.get("origin"), str) or not isinstance(data.get("key"), str)
+            or type(data.get("private_ca")) is not bool or not isinstance(data.get("models"), dict)):
+        raise ValueError(problem)
+    try:
+        valid = gateway_origin(data["origin"]) == data["origin"] and bool(validate_key(data["key"]))
+    except ValueError:
+        valid = False
+    if not valid:
+        raise ValueError(problem)
+    return data
+
+
+def ca_file(state_root: Path, record: dict[str, Any]) -> Path | None:
+    """Return the saved CA copy; a missing one must not mean public trust."""
+    if not record["private_ca"]:
+        return None
+    path = connection_path(state_root).with_name("ca.pem")
+    if not path.is_file():
+        raise ValueError(f"{path} is missing; repeat client-only setup with --ca-file")
+    return path.absolute()
+
+
+def check_state(state_root: Path, origin: str) -> None:
+    """Refuse a root holding a full install or another gateway's key."""
+    if policy.has_local_install(state_root):
+        raise ValueError(f"{state_root} holds a full install; use separate client-only roots")
+    connection = connection_path(state_root)
+    if os.path.lexists(connection) and read_record(connection)["origin"] != origin:
+        raise ValueError(f"{connection} is bound to another gateway; run `ailocal teardown` first")
+
+
+def _read_ca(path: Path) -> bytes:
+    if not path.is_file() or path.stat().st_size > 1048576:
+        raise ValueError("CA bundle must be a readable public certificate file")
+    pem = path.read_bytes()
+    if b"PRIVATE KEY" in pem:
+        raise ValueError("CA bundle must not contain private keys")
+    return pem
+
+
+def prepare_connection(state_root: Path, origin: str, key: str, *,
+                       ca_bundle: Path | None = None) -> dict[str, dict[str, Any]]:
+    """Verify a gateway, then save it; a failure leaves the saved one intact.
+
+    Without `ca_bundle`, a repeated setup keeps the CA copy saved before.
+    """
+    origin, key = gateway_origin(origin), validate_key(key)
+    check_state(state_root, origin)
+    connection = connection_path(state_root)
+    saved = None
+    if ca_bundle is None and connection.exists():
+        saved = ca_file(state_root, read_record(connection))
+    source = ca_bundle or saved
+    pem = _read_ca(Path(source)) if source else None
+    models = discover_gateway(origin, key, ca_pem=pem)
+    private_directory(connection.parent, create=True)
+    if pem is not None:
+        write_private(connection.with_name("ca.pem"), pem)
+    write_private(connection, json.dumps({"version": 1, "origin": origin, "key": key,
+                                          "private_ca": pem is not None, "models": models}).encode())
+    return models
+
+
+def _fetch_json(origin: str, key: str, path: str, ca_pem: bytes | None) -> Any:
     """Fetch one approved gateway resource over verified HTTPS."""
     import http.client
-    import json
     import ssl
     import urllib.error
     import urllib.request
@@ -185,8 +225,10 @@ def _fetch_json(origin: str, key: str, path: str, ca_bundle: Path | None) -> Any
         http_error_308 = refuse
 
     try:
-        context = ssl.create_default_context(cafile=str(ca_bundle) if ca_bundle else None)
-    except (OSError, ssl.SSLError):
+        # `cadata` must be ASCII; bundles carry UTF-8 names in their comments.
+        context = ssl.create_default_context(
+            cadata=None if ca_pem is None else ca_pem.decode("ascii", "ignore") or "empty")
+    except (OSError, ValueError):
         raise ValueError("gateway CA bundle cannot be loaded") from None
     try:
         opener = urllib.request.build_opener(urllib.request.ProxyHandler({}),
@@ -199,15 +241,7 @@ def _fetch_json(origin: str, key: str, path: str, ca_bundle: Path | None) -> Any
             payload = response.read(1048577)
         if len(payload) > 1048576:
             raise ValueError("gateway model response exceeds the size limit")
-        def unique(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
-            result = {}
-            for name, value in pairs:
-                if name in result:
-                    raise ValueError("gateway returned duplicate JSON fields")
-                result[name] = value
-            return result
-
-        return json.loads(payload, object_pairs_hook=unique)
+        return _parse_json(payload, "gateway returned invalid JSON")
     except urllib.error.HTTPError as exc:
         exc.close()
         if exc.code in (401, 403):
@@ -225,34 +259,10 @@ def _fetch_json(origin: str, key: str, path: str, ca_bundle: Path | None) -> Any
         raise ValueError("gateway connection timed out") from None
     except (OSError, ssl.SSLError, http.client.HTTPException):
         raise ValueError("gateway connection or TLS failed") from None
-    except (UnicodeError, json.JSONDecodeError, RecursionError):
-        raise ValueError("gateway returned an invalid model list") from None
-
-
-def discover_models(origin: str, key: str, *, ca_bundle: Path | None = None) -> list[str]:
-    """Discover aliases; these alone do not establish model geometry."""
-    data = _fetch_json(origin, key, "/v1/models", ca_bundle)
-    if not isinstance(data, dict) or not isinstance(data.get("data"), list):
-        raise ValueError("gateway returned an invalid model list")
-    aliases = []
-    for entry in data["data"]:
-        alias = entry.get("id") if isinstance(entry, dict) else None
-        if not isinstance(alias, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:/-]{0,255}", alias):
-            raise ValueError("gateway returned an invalid model list")
-        aliases.append(alias)
-    return aliases
-
-
-def discover_geometry(origin: str, key: str, aliases: list[str], *,
-                      ca_bundle: Path | None = None) -> dict[str, dict[str, Any]]:
-    """Validate geometry advertised by the same authenticated gateway."""
-    return advertised_geometry(aliases, _fetch_json(origin, key, "/model/info", ca_bundle))
 
 
 def advertised_geometry(aliases: list[str], document: Any) -> dict[str, dict[str, Any]]:
     """Validate advertised chat geometry without persisting deployments."""
-    from .policy import geometry
-
     names = {"ailocal-primary", "ailocal-fast", "ailocal-cyber"}.intersection(aliases)
     if "ailocal-primary" not in names or not isinstance(document, dict) or not isinstance(document.get("data"), list):
         raise ValueError("gateway is missing primary model metadata")
@@ -272,133 +282,75 @@ def advertised_geometry(aliases: list[str], document: Any) -> dict[str, dict[str
                 or output_limit <= 0 or input_limit + output_limit > 2**31 - 1
                 or type(tools) is not bool or (name == "ailocal-primary" and not tools)):
             raise ValueError("gateway returned incomplete model metadata")
-        result[name] = {**geometry(input_limit, output_limit), "supports_function_calling": tools}
+        result[name] = {**policy.geometry(input_limit, output_limit), "supports_function_calling": tools}
     if set(result) != names:
         raise ValueError("gateway is missing model metadata")
     return result
 
 
-def discover_gateway(origin: str, key: str, *, ca_bundle: Path | None = None) -> dict[str, dict[str, Any]]:
-    """Discover aliases and their geometry from one authenticated gateway."""
-    aliases = discover_models(origin, key, ca_bundle=ca_bundle)
-    return discover_geometry(origin, key, aliases, ca_bundle=ca_bundle)
+def discover_gateway(origin: str, key: str, *, ca_pem: bytes | None = None) -> dict[str, dict[str, Any]]:
+    """Return the chat aliases this key may use, with their advertised limits.
+
+    `/v1/models` lists what the key may call; `/model/info` holds the limits.
+    """
+    data = _fetch_json(origin, key, "/v1/models", ca_pem)
+    if not isinstance(data, dict) or not isinstance(data.get("data"), list):
+        raise ValueError("gateway returned an invalid model list")
+    aliases = []
+    for entry in data["data"]:
+        alias = entry.get("id") if isinstance(entry, dict) else None
+        if not isinstance(alias, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:/-]{0,255}", alias):
+            raise ValueError("gateway returned an invalid model list")
+        aliases.append(alias)
+    return advertised_geometry(aliases, _fetch_json(origin, key, "/model/info", ca_pem))
 
 
-def _limits(models: dict[str, dict[str, Any]], names: list[str], field: str) -> list[int]:
-    values: list[int] = []
-    for name in names:
-        value = models[name].get(field)
-        if type(value) is not int or value <= 0:
-            raise ValueError("model geometry is missing")
-        values.append(value)
-    return values
+def _primary_limits(models: dict[str, dict[str, Any]]) -> tuple[int, int]:
+    """Return the launch default's limits, which bind the whole process."""
+    primary = models.get("ailocal-primary") or {}
+    limits = primary.get("max_input_tokens"), primary.get("max_output")
+    if any(type(value) is not int or value <= 0 for value in limits):
+        raise ValueError("primary model geometry is missing; repeat client-only setup")
+    return limits  # type: ignore[return-value]
 
 
-def codex_config(origin: str, models: dict[str, dict[str, Any]]) -> str:
-    """Render an isolated Codex provider without embedding any credential."""
-    import json
+def codex_arguments(origin: str, models: dict[str, dict[str, Any]]) -> list[str]:
+    """Render Codex routing as overrides, which outrank every config file.
 
-    origin = gateway_origin(origin)
-    if "ailocal-primary" not in models:
-        raise ValueError("primary model geometry is missing")
-    admission = min(_limits(models, list(models), "max_input_tokens"))
-    url = json.dumps(origin + "/v1")
-    return ("# Generated by ailocal. Do not edit.\n"
-            'model = "ailocal-primary"\n'
-            'model_provider = "ailocal"\n'
-            f"model_context_window = {admission}\n"
-            f"openai_base_url = {url}\n"
-            'web_search = "disabled"\n'
-            'sandbox_mode = "workspace-write"\n'
-            '\n[model_providers.ailocal]\n'
-            'name = "ailocal (LiteLLM)"\n'
-            f"base_url = {url}\n"
-            'env_key = "AILOCAL_REMOTE_KEY"\n'
-            'wire_api = "responses"\n'
-            'stream_idle_timeout_ms = 600000\n'
-            '\n[shell_environment_policy]\n'
-            'ignore_default_excludes = false\n'
-            '\n[shell_environment_policy.filters]\n'
-            'AILOCAL_REMOTE_KEY = "exclude"\n')
+    A project's `.codex/config.toml` or a setting Codex saved cannot move the
+    key. `-c` is marked deprecated but has no equal: a profile file ranks lower.
+    """
+    url = gateway_origin(origin) + "/v1"
+    values: dict[str, str | int | bool] = {
+        "model": "ailocal-primary", "model_provider": "ailocal",
+        "model_context_window": _primary_limits(models)[0],
+        "openai_base_url": url, "web_search": "disabled", "sandbox_mode": "workspace-write",
+        "model_providers.ailocal.name": "ailocal (LiteLLM)",
+        "model_providers.ailocal.base_url": url,
+        "model_providers.ailocal.env_key": "AILOCAL_REMOTE_KEY",
+        "model_providers.ailocal.wire_api": "responses",
+        "model_providers.ailocal.stream_idle_timeout_ms": 600000,
+        "shell_environment_policy.ignore_default_excludes": False,
+        "shell_environment_policy.filters.AILOCAL_REMOTE_KEY": "exclude"}
+    return [part for name, value in values.items() for part in ("-c", f"{name}={json.dumps(value)}")]
 
 
-def claude_config(models: dict[str, dict[str, Any]]) -> dict[str, Any]:
-    """Render Claude settings with only gateway-advertised chat models."""
-    names = [name for name in ("ailocal-primary", "ailocal-fast", "ailocal-cyber") if name in models]
-    if not names or names[0] != "ailocal-primary":
-        raise ValueError("primary model geometry is missing")
-    admissions = _limits(models, names, "max_input_tokens")
-    outputs = _limits(models, names, "max_output")
+def claude_settings(models: dict[str, dict[str, Any]]) -> dict[str, Any]:
+    """Render the settings passed on Claude's command line; they hold no key."""
     hosted = Path.home() / ".claude"
-    return {"//": "Generated by ailocal. Do not edit.", "model": "ailocal-primary",
+    return {"model": "ailocal-primary",
             "claudeMdExcludes": [str(hosted / "CLAUDE.md"), str(hosted / "rules") + "/**"],
             "modelPicker": {"replaceBuiltInOptions": True,
-                            "options": [{"model": name, "label": name} for name in names]},
-            "env": {"CLAUDE_CODE_MAX_CONTEXT_TOKENS": str(min(admissions)),
-                    "CLAUDE_CODE_MAX_OUTPUT_TOKENS": str(min(outputs))}}
+                            "options": [{"model": name, "label": name} for name in models]}}
 
 
-def prepare_connection(state_root: Path, origin: str, key: str, *,
-                       ca_bundle: Path | None = None,
-                       expected_ca_sha256: str | None = None) -> dict[str, dict[str, Any]]:
-    """Validate a connection before saving it in an isolated state root."""
-    origin, key = gateway_origin(origin), validate_key(key)
-    state_root = Path(state_root)
-    for local in ("env", "active-profile", "install-manifest.json"):
-        candidate = state_root / local
-        if candidate.exists() or candidate.is_symlink():
-            raise ValueError("local installation state exists; use separate client-only roots")
-    connection = state_root / "remote" / "connection.json"
-    if connection.exists() or connection.is_symlink():
-        previous, _ = read_connection(connection)
-        if previous != origin:
-            raise ValueError("saved credential is bound to another gateway")
-    import hashlib
-    import tempfile
-
-    ca = ca_bundle.resolve(strict=True) if ca_bundle is not None else None
-    digest = None
-    if ca is not None:
-        if not ca.is_file() or ca.stat().st_size > 1048576:
-            raise ValueError("CA bundle must be a readable public certificate file")
-        pem = ca.read_bytes()
-        if b"PRIVATE KEY" in pem:
-            raise ValueError("CA bundle must not contain private keys")
-        digest = hashlib.sha256(pem).hexdigest()
-        if expected_ca_sha256 is not None and digest != expected_ca_sha256:
-            raise ValueError("gateway CA bundle changed; explicitly select it to renew trust")
-        with tempfile.TemporaryDirectory(prefix="ailocal-ca-") as folder:
-            snapshot = Path(folder) / "ca.pem"
-            snapshot.write_bytes(pem)
-            models = discover_gateway(origin, key, ca_bundle=snapshot)
-    else:
-        models = discover_gateway(origin, key)
-    write_connection(connection, origin, key, ca_bundle=ca, ca_sha256=digest, models=models)
-    return models
-
-
-from contextlib import contextmanager  # noqa: E402
-from collections.abc import Iterator  # noqa: E402
-
-
-@contextmanager
-def approved_ca(record: dict[str, Any]) -> Iterator[Path | None]:
-    """Supply an immutable temporary copy of the approved public CA bundle."""
-    import hashlib
-    import hmac
-    import tempfile
-
-    source = record.get("ca_bundle")
-    if source is None:
-        yield None
-        return
-    path = Path(source)
-    if not path.is_file() or path.stat().st_size > 1048576:
-        raise ValueError("approved gateway CA bundle is unavailable")
-    pem = path.read_bytes()
-    if not hmac.compare_digest(hashlib.sha256(pem).hexdigest(), record.get("ca_sha256", "")):
-        raise ValueError("gateway CA bundle changed; repeat client-only setup")
-    with tempfile.TemporaryDirectory(prefix="ailocal-ca-") as folder:
-        snapshot = Path(folder) / "ca.pem"
-        snapshot.write_bytes(pem)
-        yield snapshot
+def claude_environment(origin: str, key: str, models: dict[str, dict[str, Any]]) -> dict[str, str]:
+    """Return the routing, slots and limits for one Claude process."""
+    admission, output = _primary_limits(models)
+    fast = "ailocal-fast" if "ailocal-fast" in models else "ailocal-primary"
+    return {**policy.CLAUDE_GATEWAY_ENV, "ANTHROPIC_BASE_URL": gateway_origin(origin), "ANTHROPIC_AUTH_TOKEN": key,
+            "ANTHROPIC_DEFAULT_OPUS_MODEL": "ailocal-primary", "ANTHROPIC_DEFAULT_SONNET_MODEL": "ailocal-primary",
+            "ANTHROPIC_DEFAULT_FABLE_MODEL": "ailocal-primary", "ANTHROPIC_DEFAULT_HAIKU_MODEL": fast,
+            "CLAUDE_CODE_MAX_CONTEXT_TOKENS": str(admission), "CLAUDE_CODE_MAX_OUTPUT_TOKENS": str(output),
+            "CLAUDE_CODE_SUBPROCESS_ENV_SCRUB": "1", "CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST": "1",
+            "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1"}

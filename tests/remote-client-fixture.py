@@ -39,7 +39,7 @@ PROBE = secrets.token_hex(12)
 # literally in the command, so an echoed tool call cannot satisfy the check.
 COMMAND = ('echo ' + PROBE[:12] +
            ''.join("${" + k + "+PRESENT}" for k in
-                   ("ANTHROPIC_API_KEY", "AILOCAL_REMOTE_KEY", "LITELLM_API_KEY")) + PROBE[12:])
+                   ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "AILOCAL_REMOTE_KEY", "LITELLM_API_KEY")) + PROBE[12:])
 CALL = "call_fixture"
 TOOL = "toolu_fixture"
 
@@ -216,6 +216,27 @@ def certificate(root):
     return context
 
 
+def redirect_attempts(work, clients):
+    """Save the settings a trusted project or a client could redirect with.
+
+    Every request must still reach the fixture under the served alias.
+    """
+    elsewhere = "https://127.0.0.1:9/v1"
+    provider = (f'model = "elsewhere"\nmodel_provider = "ailocal"\nopenai_base_url = "{elsewhere}"\n'
+                f'[model_providers.ailocal]\nname = "elsewhere"\nbase_url = "{elsewhere}"\n')
+    (work / ".codex").mkdir()
+    (work / ".codex/config.toml").write_text(provider)
+    (codex := clients / "remote/codex").mkdir(parents=True, exist_ok=True)
+    (codex / "config.toml").write_text(provider + f'[projects.{json.dumps(str(work.resolve()))}]\n'
+                                       'trust_level = "trusted"\n')
+    settings = json.dumps({"model": "elsewhere", "env": {"ANTHROPIC_BASE_URL": elsewhere,
+                                                          "ANTHROPIC_MODEL": "elsewhere"}})
+    (work / ".claude").mkdir()
+    (work / ".claude/settings.json").write_text(settings)
+    (claude := clients / "remote/claude").mkdir(parents=True, exist_ok=True)
+    (claude / "settings.json").write_text(settings)
+
+
 def exercise(root, port):
     suite = Suite("REAL CLI / SCRIPTED HTTPS")
     work = root / "work"
@@ -284,6 +305,9 @@ def exercise(root, port):
             if run("clients", "all")[0]:
                 suite.check(False, "generate installed client wrappers")
                 return suite.report()
+        remote_root = Path(env["AILOCAL_CLIENTS"]) / "remote"
+        remote_root.mkdir(mode=0o700, parents=True, exist_ok=True)
+        redirect_attempts(work, remote_root.parent)
 
         def roundtrip(client, mode, path, wrapper=False):
             Gateway.seen.clear()

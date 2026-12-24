@@ -192,7 +192,8 @@ def main(argv: list[str] | None = None) -> int:
         print(f"ailocal: invalid {cmd} arguments", file=sys.stderr)
         return 1
 
-    dry_flags = [arg for arg in argv if arg == "--dry-run" or arg.startswith("--dry-run=")]
+    launching = cmd in ("launch", "launch-remote")   # arguments belong to the client
+    dry_flags = [] if launching else [arg for arg in argv if arg == "--dry-run" or arg.startswith("--dry-run=")]
     if dry_flags and (cmd not in ("install", "clients") or any(arg != "--dry-run" for arg in dry_flags)):
         print("ailocal: unsupported or malformed --dry-run", file=sys.stderr)
         return 1
@@ -216,7 +217,7 @@ def main(argv: list[str] | None = None) -> int:
     if cmd == "clients" and not remote_mode and "--remove" in argv and any(not arg.startswith("-") for arg in argv):
         print("ailocal: local clients --remove removes all clients; do not specify targets", file=sys.stderr)
         return 1
-    if cmd in ("launch", "launch-remote") or remote_mode:
+    if launching or remote_mode:
         if not remote_mode:
             if cmd == "launch" and argv[:1] == ["opencode"]:
                 from . import opencode
@@ -230,7 +231,7 @@ def main(argv: list[str] | None = None) -> int:
                     return 1
             print("ailocal: no client-only connection is configured", file=sys.stderr)
             return 1
-        if {"-h", "--help"}.intersection(argv):
+        if {"-h", "--help"}.intersection(argv[:1] if launching else argv):
             usage = {"check": "usage: ailocal check",
                      "status": "usage: ailocal status",
                      "clients": "usage: ailocal clients [codex|claude|opencode|all ...] [--dry-run|--remove]",
@@ -241,7 +242,7 @@ def main(argv: list[str] | None = None) -> int:
                 return 0
         from . import remote_commands
         try:
-            if cmd in ("launch", "launch-remote"):
+            if launching:
                 return remote_commands.launch(argv)
             if cmd in ("check", "status") and not argv:
                 return remote_commands.check()
@@ -260,13 +261,15 @@ def main(argv: list[str] | None = None) -> int:
         except ValueError as error:
             print(f"ailocal: {error}", file=sys.stderr)
             return 1
-        except (OSError, UnicodeError):
-            print("ailocal: client-only state, certificate or executable is unavailable", file=sys.stderr)
+        except (OSError, UnicodeError) as error:
+            print(f"ailocal: cannot use the client-only connection: {error}", file=sys.stderr)
             return 1
 
-    if cmd == "teardown" and not any((policy.state_root() / name).exists()
-                                     for name in ("env", "active-profile", "install-manifest.json")):
-        print("ailocal: no local installation state exists; nothing was removed", file=sys.stderr)
+    # Containers and launchd agents are machine-wide: without this, a repeated
+    # client-only teardown would remove the full install's services.
+    if cmd == "teardown" and not policy.has_local_install(policy.state_root()):
+        print(f"ailocal: {policy.state_root()} holds no full install; nothing was removed. "
+              "If you deleted that directory, run `ailocal start` first", file=sys.stderr)
         return 1
 
     if cmd == "profile":
@@ -297,7 +300,7 @@ def main(argv: list[str] | None = None) -> int:
     from . import policy as P
     module, fixed = COMMANDS[cmd]
     with (_lifecycle_lock() if cmd in ("install", "start", "stop", "teardown", "key", "clients", "bind",
-                                        "docker", "models", "mcp")
+                                        "docker", "models")
           and not {"-h", "--help", "--dry-run"}.intersection(argv)
           else contextlib.nullcontext()):
         try:

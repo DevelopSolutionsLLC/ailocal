@@ -59,8 +59,7 @@ def claude_launch_environment() -> dict:
     slots = (policy.load_client_policy().get('claude') or {}).get('slots', {})
     env = {SLOT_ENV[slot]: mn(policy.resolve_capability(cap, roles))
            for slot, cap in slots.items() if slot in SLOT_ENV}
-    env.update({'CLAUDE_CODE_DISABLE_1M_CONTEXT': '1', 'ENABLE_TOOL_SEARCH': 'true',
-                'CLAUDE_CODE_DISABLE_WORKFLOWS': '1', 'API_TIMEOUT_MS': '900000'})
+    env.update(policy.CLAUDE_GATEWAY_ENV)
     return env
 
 

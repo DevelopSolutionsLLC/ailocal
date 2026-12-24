@@ -95,7 +95,7 @@ def _sans(path: Path) -> list[tuple[str, str]]:
         # extension so unrelated DNS names cannot become the selected endpoint.
         result = subprocess.run([exe, "x509", "-in", str(path), "-noout", "-text"],
                                 capture_output=True, text=True, timeout=30, stdin=subprocess.DEVNULL)
-        match = re.search(r"X509v3 Subject Alternative Name:\s*\n\s*([^\n]+)", result.stdout)
+        match = re.search(r"X509v3 Subject Alternative Name:(?: critical)?\s*\n\s*([^\n]+)", result.stdout)
         out = match.group(1) if result.returncode == 0 and match else ""
     else:
         out = result.stdout

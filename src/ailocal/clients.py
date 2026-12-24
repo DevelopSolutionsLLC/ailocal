@@ -147,9 +147,6 @@ COPILOT_GUIDE_END = "<!-- ailocal:model-guidance:end -->"
 #: 127.0.0.1, not `localhost`: Docker publishes IPv4 only, and macOS resolves
 #: `localhost` to ::1 too, so a client trying ::1 first is refused.
 BASE_URL = runtime.proxy_url()
-if override := os.environ.get("AILOCAL_BASE_URL"):
-    if runtime.validate_local_proxy(override) != BASE_URL:
-        raise SystemExit("LOCAL_PROXY_INVALID: AILOCAL_BASE_URL conflicts with the local proxy")
 
 #: Fixed markers another tool writes into files ailocal also writes; carried.
 OVERLAY_START = "<!-- cadence:start -->"

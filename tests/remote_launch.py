@@ -1,112 +1,100 @@
 #!/usr/bin/env python3
-"""Exercise remote launcher routing and isolation with stub processes."""
+"""Run the Codex and Claude launchers against stub clients in scratch roots."""
 from __future__ import annotations
 
-import hashlib
 import json
+import os
 from pathlib import Path
+import subprocess
 import sys
 import tempfile
-import tomllib
-from types import SimpleNamespace
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from harness import Suite  # noqa: E402
-from ailocal import remote_launch as L  # noqa: E402
+from harness import REPO, Suite  # noqa: E402
+from ailocal import remote  # noqa: E402
 
-suite = Suite("REMOTE CLIENT LAUNCH")
+ORIGIN = "https://gateway.example"
+MODELS = {"ailocal-primary": {"max_input_tokens": 100, "max_output": 20, "supports_function_calling": True}}
+STUB = """#!PYTHON
+import json, os, sys
+if sys.argv[1:] == ["--version"]:
+    print(os.environ["STUB_VERSION"])
+    sys.exit()
+json.dump({"argv": sys.argv[1:], "env": dict(os.environ), "pid": os.getpid()}, open(os.environ["STUB_LOG"], "w"))
+sys.exit(17)
+"""
+KEPT = {"SSH_AUTH_SOCK": "agent", "JAVA_HOME": "jdk", "NODE_ENV": "test"}
+DROPPED = ("ANTHROPIC_API_KEY", "CLAUDE_CODE_USE_BEDROCK", "CLAUDECODE", "OPENAI_API_KEY", "CODEX_ACCESS_TOKEN",
+           "LITELLM_API_KEY", "HTTPS_PROXY", "https_proxy", "NODE_OPTIONS", "SSL_CERT_FILE", "AILOCAL_STATE")
 
 
-def main() -> None:
-    models = {"ailocal-primary": {"max_input_tokens": 100, "max_output": 20,
-                                  "supports_function_calling": True}}
-    record = {"origin": "https://gateway.example", "key": "sk-fixture", "ca_bundle": None,
-              "models": models}
-    calls = []
+def main() -> int:
+    suite = Suite("CLIENT-ONLY LAUNCH")
+    with tempfile.TemporaryDirectory(prefix="ailocal-remote-launch-") as folder:
+        root = Path(folder)
+        (work := root / "work").mkdir()
+        (binaries := root / "bin").mkdir()
+        for name in ("codex", "claude"):
+            (binaries / name).write_text(STUB.replace("PYTHON", sys.executable))
+            (binaries / name).chmod(0o700)
+        (root / "source.pem").write_text("public CA fixture")
+        with patch.object(remote, "discover_gateway", return_value=MODELS):
+            remote.prepare_connection(root / "state", ORIGIN, "sk-fixture", ca_bundle=root / "source.pem")
+        ca = root / "state/remote/ca.pem"
+        # A linked worktree with its own Codex settings is ordinary use.
+        (work / ".git").write_text("gitdir: elsewhere\n")
+        (work / ".codex").mkdir()
+        (work / ".codex/config.toml").write_text('model = "other"\n')
 
-    def run(command, **kwargs):
-        if command[1:] == ["--version"]:
-            version = "codex-cli 0.177.4" if command[0] == "codex" else "2.1.346 (Claude Code)"
-            return SimpleNamespace(returncode=0, stdout=version + "\n")
-        env = kwargs["env"]
-        ca = env.get("CODEX_CA_CERTIFICATE") or env.get("NODE_EXTRA_CA_CERTS")
-        calls.append((command, env, Path(ca).read_bytes() if ca else None))
-        return SimpleNamespace(returncode=0)
+        def launch(name, *args, version=None):
+            log = root / "log.json"
+            log.unlink(missing_ok=True)
+            env = {"HOME": os.environ["HOME"], "PATH": f"{binaries}:/usr/bin:/bin", "PYTHONPATH": str(REPO / "src"),
+                   **KEPT, **dict.fromkeys(DROPPED, "hosted"), "AILOCAL_STATE": str(root / "state"),
+                   "AILOCAL_CLIENTS": str(root / "clients"), "STUB_LOG": str(log),
+                   "STUB_VERSION": version or {"codex": "codex-cli 0.179.0", "claude": "2.1.356 (Claude Code)"}[name]}
+            with subprocess.Popen([sys.executable, "-P", "-m", "ailocal.cli", "launch-remote", name, *args],
+                                  env=env, cwd=work, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as process:
+                _, err = process.communicate(timeout=30)
+            seen = json.loads(log.read_text()) if log.exists() else {}
+            return process.returncode, seen, err, seen.get("pid") == process.pid
 
-    with tempfile.TemporaryDirectory(prefix="ailocal-remote-client-") as box, \
-            patch.object(L.policy, "deployed_client_root", return_value=Path(box)), \
-            patch.object(L.Path, "cwd", return_value=Path(box)), \
-            patch.object(L.remote, "read_record", return_value=record), \
-            patch.object(L.remote, "discover_gateway", return_value=models), \
-            patch.object(L.subprocess, "run", side_effect=run):
-        ca_path = Path(box) / "ca.pem"
-        ca_path.write_bytes(b"public-ca-fixture")
-        record["ca_bundle"] = str(ca_path)
-        record["ca_sha256"] = hashlib.sha256(ca_path.read_bytes()).hexdigest()
-        codex = L.launch("codex", ["exec", "hello"])
-        claude = L.launch("claude", ["-p", "hello"])
-        codex_doc = tomllib.loads((Path(box) / "remote/codex/config.toml").read_text())
-        claude_doc = json.loads((Path(box) / "remote/claude/settings.json").read_text())
-        codex_env, claude_env = calls[0][1], calls[1][1]
-        suite.check(codex == 0 and claude == 0 and codex_env["AILOCAL_REMOTE_KEY"] == "sk-fixture"
-                    and calls[0][2] == b"public-ca-fixture" and calls[1][2] == b"public-ca-fixture"
-                    and claude_env["ANTHROPIC_BASE_URL"] == record["origin"]
-                    and claude_env["CLAUDE_CODE_SUBPROCESS_ENV_SCRUB"] == "1"
-                    and codex_doc["model_providers"]["ailocal"]["base_url"] == "https://gateway.example/v1"
-                    and claude_doc["model"] == "ailocal-primary", "isolated roots and endpoint reach stub clients")
-        suite.check("sk-fixture" not in json.dumps(claude_doc) and "sk-fixture" not in json.dumps(codex_doc),
-                    "generated configuration contains no credential")
-        rejected = []
-        for arg in ("--config=x=y", "-cmodel=other", "--remote=ws://other", "--cloud", "--dangerously-skip-permissions"):
-            try:
-                L._args_safe("codex", [arg], models)
-            except ValueError:
-                rejected.append(arg)
-        with patch.object(L.subprocess, "run", return_value=SimpleNamespace(returncode=0, stdout="codex-cli 9.0.0")):
-            try:
-                L._require_client_version("codex")
-            except ValueError:
-                rejected_version = True
-            else:
-                rejected_version = False
-        suite.check(len(rejected) == 5 and rejected_version
-                    and not L._args_safe("codex", ["--model", "ailocal-primary"], models),
-                    "reject gateway and permission overrides and unvalidated client versions")
-        config = Path(box) / "remote/codex/config.toml"
-        config.write_text(config.read_text() + '\n[projects."/example"]\ntrust_level = "trusted"\n')
-        L.launch("codex", [])
-        suite.check(tomllib.loads(config.read_text())["projects"]["/example"]["trust_level"] == "trusted",
-                    "Codex project trust survives repeated setup")
-        config.write_text('notify = ["external"]\n' + config.read_text())
-        try:
-            L.launch("codex", [])
-        except ValueError:
-            rejected_edit = True
-        else:
-            rejected_edit = False
-        ca_path.write_bytes(b"changed-ca")
-        try:
-            L.launch("claude", [])
-        except ValueError:
-            rejected_ca = True
-        else:
-            rejected_ca = False
-        home = Path(box) / "home"
-        child = home / "work"
-        child.mkdir(parents=True)
-        (home / ".git").mkdir()
-        with patch.object(L.Path, "home", return_value=home), patch.object(L.Path, "cwd", return_value=child):
-            try:
-                L._launch_record("codex", [], record, ca_path)
-            except ValueError:
-                rejected_home = True
-            else:
-                rejected_home = False
-        suite.check(rejected_edit and rejected_ca and rejected_home and 'notify = ["external"]' in config.read_text(),
-                    "preserve foreign edits; reject changed CA and a home-directory Git project")
-    sys.exit(suite.report())
+        code, codex, err, replaced = launch("codex", "exec", "--json", "hello")
+        suite.check(code == 17 and replaced and codex["argv"] == [*remote.codex_arguments(ORIGIN, MODELS),
+                                                                  "exec", "--json", "hello"]
+                    and codex["env"]["AILOCAL_REMOTE_KEY"] == "sk-fixture"
+                    and codex["env"]["CODEX_CA_CERTIFICATE"] == str(ca)
+                    and codex["env"]["CODEX_HOME"] == str(root / "clients/remote/codex"),
+                    "Codex replaces the launcher and gets its routing, key, CA and the caller's arguments", err)
+        code, claude, err, replaced = launch("claude", "--continue", "-p", "hello")
+        settings = json.dumps(remote.claude_settings(MODELS))
+        suite.check(code == 17 and replaced and claude["argv"] == [
+            "--setting-sources", "user", "--strict-mcp-config", "--settings", settings, "--continue", "-p", "hello"]
+                    and claude["env"]["ANTHROPIC_AUTH_TOKEN"] == "sk-fixture"
+                    and claude["env"]["NODE_EXTRA_CA_CERTS"] == str(ca)
+                    and claude["env"]["CLAUDE_CODE_SUBPROCESS_ENV_SCRUB"] == "1"
+                    and "hasCompletedOnboarding" in (root / "clients/remote/claude/.claude.json").read_text(),
+                    "Claude replaces the launcher and loads only its own root's settings", err)
+        leaked = {name: value for seen in (codex, claude) for name, value in seen["env"].items() if value == "hosted"}
+        suite.check(not leaked and all(seen["env"].get(k) == v for seen in (codex, claude) for k, v in KEPT.items()),
+                    "tools keep the caller's environment without hosted credentials, proxies or routing", repr(leaked))
+        # Both clients save choices into their own root between launches.
+        (root / "clients/remote/codex/config.toml").write_text("[tui]\ntheme = \"dark\"\n")
+        (root / "clients/remote/claude/settings.json").write_text('{"model": "other"}')
+        again = [launch(name)[0] for name in ("codex", "claude")]
+        versions = {(name, text): launch(name, version=text)[0] for name, text in (
+            ("claude", "2.1.346 (Claude Code)"), ("claude", "2.1.345 (Claude Code)"), ("claude", "unknown"),
+            ("codex", "codex-cli 0.177.4"), ("codex", "codex-cli 0.177.3"))}
+        suite.check(again == [17, 17] and list(versions.values()) == [17, 1, 1, 17, 1],
+                    "a saved client setting never blocks a launch; only a client below the tested floor does",
+                    f"{again} {versions}")
+        ca.unlink()
+        code, seen, err, _ = launch("codex")
+        suite.check(code == 1 and not seen and str(ca) in err and "sk-fixture" not in err,
+                    "a missing CA copy stops the launch and is named", err)
+    return suite.report()
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

@@ -1332,11 +1332,7 @@ def cmd_install(argv: list[str]) -> int:
     if {"-h", "--help"} & set(argv):
         print(USAGE)
         return 0
-    validate_install_args(argv)
-    local_proxy = runtime.proxy_url()
-    if override := os.environ.get("AILOCAL_BASE_URL"):
-        if runtime.validate_local_proxy(override) != local_proxy:
-            raise SystemExit("LOCAL_PROXY_INVALID: AILOCAL_BASE_URL conflicts with the local proxy")
+    runtime.proxy_url()   # refuse a conflicting endpoint before changing anything
     assume_yes = "--yes" in argv
     reset = "--reset-config" in argv
     if "--ollama-patch" in argv and argv.index("--ollama-patch") + 1 == len(argv):
