@@ -58,15 +58,16 @@ def services() -> None:
         with patch.object(S, "http_json", return_value={"error": {"message": message}}):
             guarded.append(S.check_request_guard("sk-test").status)
     released = {}
-    for label, loaded, answer in (("absent before", set(), "smoke-ok"), ("already loaded", {"m:1"}, "smoke-ok"),
-                                  ("failed", set(), "")):
-        with patch.object(S, "ollama_loaded", return_value=loaded), \
+    for label, loaded, answer in (("absent before", [set(), {"m:1"}], "smoke-ok"), ("never loaded", [set(), set()], ""),
+                                  ("already loaded", [{"m:1"}], "smoke-ok"), ("failed", [set(), {"m:1"}], "")):
+        with patch.object(S, "ollama_loaded", side_effect=loaded), \
                 patch.object(S, "http_json", return_value={"choices": [{"message": {"content": answer}}]}) as calls:
             status = S.check_generation("sk-test", "ailocal-fast", "m:1").status
         released[label] = (status, [c.kwargs["payload"] for c in calls.call_args_list if "/api/" in c.args[0]])
     check(verdicts == [(FAIL, "ailocal start")] * 2 and external == want and guarded == [PASS, FAIL]
           and released == {"absent before": (PASS, [{"model": "m:1", "keep_alive": 0}]),
-                           "already loaded": (PASS, []), "failed": (FAIL, [])},
+                           "never loaded": (FAIL, []), "already loaded": (PASS, []),
+                           "failed": (FAIL, [{"model": "m:1", "keep_alive": 0}])},
           "a detached config mount fails and points at `ailocal start`, the external search names a "
           "refused or silent engine beside the ones that answered (#151), an unguarded proxy fails, and "
           "only a model the check loaded is released (#223)",

@@ -7,8 +7,8 @@ Release policy and the meaning of each bump: [docs/maintenance.md](docs/maintena
 ### Fixed
 
 - `ailocal check` probes the request guard in the running proxy and fails when it is not enforced (#223). The gate called the hook directly, so a proxy that never registered it passed.
-- `ailocal check` releases the model it loaded for its smoke request (#223). It stayed resident for the role's six-hour keep-alive, 21.5 GB on a 128 GB profile. A model that was already loaded stays.
-- `ailocal key set` succeeds only when the proxy accepts the new key and refuses the previous one (#223). It reported both after an unauthenticated health request.
+- `ailocal check` releases the model it loaded for its smoke request (#223). It stayed resident for the role's six-hour keep-alive, 21.5 GB on a 128 GB profile. A model that was already loaded stays, and a cold model is no longer a warning.
+- `ailocal key set` succeeds only when the proxy accepts the new key and refuses the previous one (#223). It reported both after an unauthenticated health request. Repeating a rotation that failed fails again instead of reporting the stored key as in use.
 
 ## v0.17.4 (2026-12-19, patch) — research `since` date
 

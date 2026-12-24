@@ -428,16 +428,16 @@ def check_generation(token: str, alias: str, model: str) -> CheckResult:
     """Check one bounded response on `alias`, then restore memory.
 
     The only call that loads `model`; left alone, it stays resident for the
-    role's keep-alive, hours after a check that nobody follows with work.
+    role's keep-alive. A client that starts using it meanwhile reloads it.
     """
     resident = model in ollama_loaded()
     result = _generation(token, alias)
-    if result.status is PASS and not resident:
+    if not resident and model in ollama_loaded():
         try:
             http_json(f"{OLLAMA}/api/generate", payload={"model": model, "keep_alive": 0})
         except Unreachable as exc:
-            return CheckResult("generation", WARN, f"{result.summary}; {model} was not released", str(exc),
-                               f"ollama stop {model}")
+            return CheckResult("generation", FAIL if result.status is FAIL else WARN,
+                               f"{result.summary}; {model} was not released", str(exc), f"ollama stop {model}")
     return result
 
 

@@ -50,6 +50,9 @@ def key_set() -> None:
         for accepted in ((), (KEY, before["LITELLM_MASTER_KEY"])):
             with proxy(*accepted):
                 unproven.append(keys.main(["set"]))
+                if not accepted:   # repeating a failed rotation still fails
+                    sys.stdin.seek(0)
+                    unproven.append(keys.main(["set"]))
             environment.set_generated("LITELLM_MASTER_KEY", before["LITELLM_MASTER_KEY"])
             sys.stdin.seek(0)
         compose.reset_mock()
@@ -58,8 +61,9 @@ def key_set() -> None:
         after = environment.parse(environment.generated_file())
         mode = environment.generated_file().stat().st_mode & 0o777
         sys.stdin.seek(0)
-        again = keys.main(["set"])
-    check(unproven == [1, 1] and code == 0 and after["LITELLM_MASTER_KEY"] == KEY and again == 0
+        with proxy(KEY):
+            again = keys.main(["set"])
+    check(unproven == [1, 1, 1] and code == 0 and after["LITELLM_MASTER_KEY"] == KEY and again == 0
           and after["SEARXNG_SECRET"] == before["SEARXNG_SECRET"] and mode == 0o600
           and compose.call_count == 1 and compose.call_args.args == ("up", "-d", "litellm")
           and KEY not in out.getvalue(),

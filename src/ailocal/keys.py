@@ -46,14 +46,19 @@ def cmd_set() -> int:
         bad("KEY_INVALID: expected sk- followed by 32 to 200 letters, digits, - or _; "
             "nothing was changed")
         return 1
+    from . import runtime
+    running = "ailocal-litellm" in runtime._running()
     previous = environment.parse(environment.generated_file()).get(NAME)
     if previous == key:
-        ok("the proxy already uses this key; nothing changed")
+        # A rotation that failed left the key stored but not in use.
+        if running and _status(key) != 200:
+            bad("KEY_NOT_ACTIVE: the proxy does not accept this stored key; run `ailocal start`")
+            return 1
+        ok("this key is already set; nothing changed")
         return 0
     environment.set_generated(NAME, key)
     ok(f"proxy key stored in {environment.generated_file()} (0600)")
-    from . import runtime
-    if "ailocal-litellm" in runtime._running():
+    if running:
         step("Restarting the proxy with the new key")
         runtime.compose("up", "-d", "litellm")
         if not runtime.wait_ready(30):
