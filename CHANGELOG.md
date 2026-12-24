@@ -2,7 +2,7 @@
 
 Release policy and the meaning of each bump: [docs/maintenance.md](docs/maintenance.md#releasing).
 
-## v0.18.1 (unreleased, patch) — supporting tools
+## v0.18.1 (2026-12-24, patch) — supporting tools
 
 ### Added
 
