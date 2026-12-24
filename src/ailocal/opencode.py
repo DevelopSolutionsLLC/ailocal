@@ -128,7 +128,9 @@ def _supervise(command: list[str], env: dict[str, str]) -> int:
     try:
         status = child.wait()
     except SystemExit as stopped:
-        child.send_signal(int(str(stopped.code)) - 128)
+        number = int(str(stopped.code)) - 128
+        # SIGQUIT would end the client as a crash, with a macOS crash report.
+        child.send_signal(signal.SIGTERM if number == signal.SIGQUIT else number)
         try:
             child.wait(timeout=10)
         except subprocess.TimeoutExpired:

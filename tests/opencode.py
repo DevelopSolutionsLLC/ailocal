@@ -142,7 +142,7 @@ def main():
                         "plaintext origins, missing limits, shared servers, managed settings and other versions are refused")
         binary.write_text(SLEEPER.replace("PYTHON_FIXTURE", sys.executable))
         ends = {number: interrupted(root, number, group) for number, group in (
-            (signal.SIGTERM, False), (signal.SIGHUP, False), (signal.SIGQUIT, True), (signal.SIGINT, True))}
+            (signal.SIGTERM, False), (signal.SIGHUP, False), (signal.SIGQUIT, False), (signal.SIGINT, True))}
         suite.check(ends == {signal.SIGTERM: (143, "", False, True, False, []),
                              signal.SIGHUP: (129, "", False, True, False, []),
                              signal.SIGQUIT: (131, "", False, True, False, []),
