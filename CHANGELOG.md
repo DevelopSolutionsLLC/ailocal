@@ -2,6 +2,12 @@
 
 Release policy and the meaning of each bump: [docs/maintenance.md](docs/maintenance.md#releasing).
 
+## Unreleased
+
+### Fixed
+
+- `ailocal update` and `ailocal check` hold LiteLLM releases to the seven-day age rule again (#222). GHSA-mpqq-3cc5-fgh2 has an open version range, so it matched every release, and its old fix 1.86.3 marked each newer one as a security release: v1.115.0 was proposed two days after publication. A fix the declared version already has no longer counts.
+
 ## v0.17.4 (2026-12-19, patch) — research `since` date
 
 ### Added
