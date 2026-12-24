@@ -2,6 +2,12 @@
 
 Release policy and the meaning of each bump: [docs/maintenance.md](docs/maintenance.md#releasing).
 
+## Unreleased
+
+### Security
+
+- The patched Ollama build links golang.org/x/net v0.64.0, outside GO-2026-7051 (#199). The build is `0.40.15-ailocal.18631.2`; if `AILOCAL_OLLAMA_PATCH` selects the patch, run `ailocal install` to rebuild it. Stock Ollama carries the fix from 0.40.24.
+
 ## v0.17.4 (2026-12-19, patch) — research `since` date
 
 ### Added
