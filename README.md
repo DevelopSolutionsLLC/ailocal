@@ -29,7 +29,7 @@ Omit `--ca-file` when the gateway certificate verifies with the client runtime's
 brew install --cask docker-desktop ollama-binary     # open Docker Desktop once afterwards
 brew install pipx ripgrep trivy cosign                # cosign is recommended, the rest required
 brew install --cask claude-code codex visual-studio-code   # any you want; open VS Code once
-pipx install git+https://github.com/DevelopSolutionsLLC/ailocal.git@v0.17.4
+pipx install git+https://github.com/DevelopSolutionsLLC/ailocal.git@v0.18.0
 ailocal install
 ailocal check                                        # success: CHECK: OK on the last line
 ```
