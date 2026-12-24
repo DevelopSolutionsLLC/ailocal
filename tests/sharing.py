@@ -36,34 +36,34 @@ def roots(stdin: str = ""):
 
 def key_set() -> None:
     suite.section("ailocal key set")
-    def proxy(*accepted: str):
+    def proxy(accepts):
         def answer(url: str, *, headers: dict, timeout: float) -> tuple[int, bytes]:
-            return (200 if headers["Authorization"].removeprefix("Bearer ") in accepted else 401), b""
+            return (200 if accepts(headers["Authorization"].removeprefix("Bearer ")) else 401), b""
         return patch.object(keys.primitives, "fetch", side_effect=answer)
 
     with roots(KEY + "\n") as out, patch.object(runtime, "_running", return_value=["ailocal-litellm"]), \
             patch.object(runtime, "compose") as compose, patch.object(runtime, "wait_ready", return_value=True), \
             patch.object(keys.primitives.time, "sleep"):
         before = environment.ensure_generated()
-        # A proxy that is alive but kept its old key must not report success.
+        # A live proxy that refuses the new key, or accepts any key, must not
+        # report success, on the first run or on a repeat.
         unproven = []
-        for accepted in ((), (KEY, before["LITELLM_MASTER_KEY"])):
-            with proxy(*accepted):
-                unproven.append(keys.main(["set"]))
-                if not accepted:   # repeating a failed rotation still fails
+        for accepts in (lambda key: False, lambda key: True):
+            with proxy(accepts):
+                for _ in range(2):
                     sys.stdin.seek(0)
                     unproven.append(keys.main(["set"]))
             environment.set_generated("LITELLM_MASTER_KEY", before["LITELLM_MASTER_KEY"])
             sys.stdin.seek(0)
         compose.reset_mock()
-        with proxy(KEY):
+        with proxy(KEY.__eq__):
             code = keys.main(["set"])
         after = environment.parse(environment.generated_file())
         mode = environment.generated_file().stat().st_mode & 0o777
         sys.stdin.seek(0)
-        with proxy(KEY):
+        with proxy(KEY.__eq__):
             again = keys.main(["set"])
-    check(unproven == [1, 1, 1] and code == 0 and after["LITELLM_MASTER_KEY"] == KEY and again == 0
+    check(unproven == [1] * 4 and code == 0 and after["LITELLM_MASTER_KEY"] == KEY and again == 0
           and after["SEARXNG_SECRET"] == before["SEARXNG_SECRET"] and mode == 0o600
           and compose.call_count == 1 and compose.call_args.args == ("up", "-d", "litellm")
           and KEY not in out.getvalue(),

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import getpass
 import re
+import secrets
 import sys
 
 from . import environment, primitives
@@ -53,6 +54,10 @@ def cmd_set() -> int:
         # A rotation that failed left the key stored but not in use.
         if running and _status(key) != 200:
             bad("KEY_NOT_ACTIVE: the proxy does not accept this stored key; run `ailocal start`")
+            return 1
+        # The previous key is gone, so a key never issued stands in for it.
+        if running and _status(f"sk-{secrets.token_hex(24)}") != 401:
+            bad("KEY_NOT_ENFORCED: the proxy does not refuse an unknown key; run `ailocal start`")
             return 1
         ok("this key is already set; nothing changed")
         return 0
