@@ -2,6 +2,12 @@
 
 Release policy and the meaning of each bump: [docs/maintenance.md](docs/maintenance.md#releasing).
 
+## v0.17.5 (unreleased)
+
+### Security
+
+- Pin LiteLLM 1.114.2 to fix published authentication and request-body advisories affecting 1.113.0 (#221). Run `ailocal start` after upgrading.
+
 ## v0.17.4 (2026-12-19, patch) — research `since` date
 
 ### Added
