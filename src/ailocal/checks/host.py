@@ -90,13 +90,11 @@ def check_model_store() -> list[CheckResult]:
 
 
 def check_residency(model: str) -> CheckResult:
-    """Check the model is loaded; a cold one pays a load and a cold eval."""
+    """Report whether the model is loaded; idle unloading is normal."""
     loaded = {m.split(":", 1)[0] for m in ollama_loaded()}
     if model.split(":", 1)[0] in loaded:
         return CheckResult("residency", PASS, f"model loaded: {model}")
-    return CheckResult("residency", WARN,
-                       f"model NOT loaded: {model} — the next request pays a cold load",
-                       remediation="send one small request to warm it")
+    return CheckResult("residency", PASS, f"model not loaded: {model}; the next request loads it")
 
 
 def check_parallelism(context: int) -> CheckResult:
