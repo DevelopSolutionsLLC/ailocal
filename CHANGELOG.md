@@ -2,7 +2,7 @@
 
 Release policy and the meaning of each bump: [docs/maintenance.md](docs/maintenance.md#releasing).
 
-## v0.19.0 (unreleased, minor) — OpenCode included
+## v0.19.0 (2026-12-25, minor) — OpenCode included
 
 ### Added
 
