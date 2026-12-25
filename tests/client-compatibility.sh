@@ -13,6 +13,8 @@ KEY="$(python3 -c 'from ailocal import environment; print(environment.value("LIT
 # curl config is provided on stdin so the secret never appears in argv.
 CURL_KEY="${KEY//\\/\\\\}"
 CURL_KEY="${CURL_KEY//\"/\\\"}"
+# The installed package's assets, not this checkout's: a worktree is deleted.
+ORIGINAL_DATA="$(docker inspect -f '{{index .Config.Labels "com.docker.compose.project.working_dir"}}' "$C")"
 ORIGINAL_MODE="$(docker exec "$C" printenv AILOCAL_TOOL_GATEWAY 2>/dev/null || echo off)"
 TMP="$(mktemp -d)"
 
@@ -27,7 +29,7 @@ wait_healthy() {
 restore() {
   local rc=$?
   echo "==> restoring AILOCAL_TOOL_GATEWAY=$ORIGINAL_MODE"
-  AILOCAL_TOOL_GATEWAY="$ORIGINAL_MODE" compose up -d >/dev/null 2>&1; wait_healthy
+  AILOCAL_DATA="$ORIGINAL_DATA" AILOCAL_TOOL_GATEWAY="$ORIGINAL_MODE" compose up -d >/dev/null 2>&1; wait_healthy
   exit $rc
 }
 trap 'rm -rf "$TMP"; restore' EXIT INT TERM
