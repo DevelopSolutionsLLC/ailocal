@@ -76,8 +76,20 @@ def _preconditions(repo: pathlib.Path) -> None:
     _refuse(f"{S.CONTAINER} did not serve /v1/models within 60s.", "docker logs " + S.CONTAINER)
 
 
+def _user_files() -> dict[pathlib.Path, bytes | str | None]:
+    """Return the user's own files that ailocal edits, by content or target."""
+    from ailocal import clients, opencode_setup
+    paths = (clients._zshrc(), opencode_setup.link(), opencode_setup.settings_path())
+    return {p: os.readlink(p) if p.is_symlink() else p.read_bytes() if p.is_file() else None for p in paths}
+
+
 def _suites(full: bool) -> list:
     py = sys.executable
+    before = _user_files()
+
+    def user_files_kept(_repo: pathlib.Path) -> tuple[int, str]:
+        changed = [str(p) for p, held in _user_files().items() if held != before[p]]
+        return (1, "FAIL: a suite changed " + ", ".join(changed)) if changed else (0, "")
     suites = [
         ("SUITES", [
             ("policy: fail-closed profiles, hosted roots, output ceiling, secrets, bind", [py, "tests/policy.py"]),
@@ -115,6 +127,7 @@ def _suites(full: bool) -> list:
             ("src type-checks clean, each integration in its own runtime (pyright)", _pyright_clean),
             ("every module imports on the floor interpreter (3.13)", _floor_imports),
             ("the repository root holds only project concepts", _root_is_clean),
+            ("no suite changed the user's own files", user_files_kept),
         ]),
     ]
     if full:
