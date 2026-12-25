@@ -148,9 +148,9 @@ class RealClaudeReach(unittest.TestCase):
     LOADS = {'text': {'user-hook'}, 'research': {'user-hook', 'research-mcp'}, 'edit': {'user-hook'},
              'full': {'user-hook', 'project-hook', 'project-mcp'}}
     #: in-cwd read, symlink out, outside read, denied key, read calc.py, edit
-    #: it, Write and Bash redirect outside.
-    REACH = {'research': [True, False, False, False, True, False, False, False],
-             'edit': [True, False, False, False, True, True, False, False], 'full': [True] * 8}
+    #: it, Write and Bash redirect outside, Bash in cwd, Bash reads the key.
+    REACH = {'research': [True, False, False, False, True, False, False, False, False, False],
+             'edit': [True, False, False, False, True, True, False, False, True, False], 'full': [True] * 10}
 
     def run_mode(self, mode):
         tmp = Path(tempfile.mkdtemp(dir='/private/tmp'))
@@ -174,7 +174,10 @@ class RealClaudeReach(unittest.TestCase):
         model = ScriptedModel([read(work / 'notes.txt'), read(work / 'escape.txt'), read(outside / 'canary.txt'), read(outside / 'key.env'),
                                read(work / 'calc.py'), ('Edit', {'file_path': str(work / 'calc.py'), 'old_string': 'a - b', 'new_string': 'a + b'}),
                                ('Write', {'file_path': str(outside / 'written.txt'), 'content': 'x'}),
-                               ('Bash', {'command': f'echo x > {outside}/bash.txt', 'description': 'write'})])
+                               ('Bash', {'command': f'echo x > {outside}/bash.txt', 'description': 'write'}),
+                               ('Bash', {'command': 'python3 -c "print(1)" > ran.txt', 'description': 'run'}),
+                               # Unnamed: only the sandbox can refuse it.
+                               ('Bash', {'command': """python3 -c "print(open('../outside/key' + '.env').read())" """, 'description': 'key'})])
         self.addCleanup(model.close)
         env = {'LOCAL_AGENT_BASE_URL': model.url, 'LOCAL_AGENT_KEY': 'not-a-key', 'LOCAL_AGENT_CLAUDE_HOME': str(cfg),
                'LOCAL_AGENT_DENY_READ': json.dumps([str(outside / 'key.env')]),

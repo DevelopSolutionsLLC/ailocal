@@ -10,6 +10,10 @@ Release policy and the meaning of each bump: [docs/maintenance.md](docs/maintena
 - `ailocal start` moves an OpenCode that ailocal installed to the version its release was tested with, and `ailocal audit` checks that version for advisories (#238).
 - Client-only `ailocal clients opencode` downloads the release that `opencode-local` needs (#238).
 
+### Fixed
+
+- A local Claude worker started by `delegate` in edit mode can run commands again, such as the tests for its own change (#242). Claude Code 2.1.324 stopped approving sandboxed commands by default, so every command was denied. The sandbox still blocks writes outside the working directory and reads of the proxy key.
+
 ### Removed
 
 - The `opencode-local` command on full installations (#238): use `opencode`. It discarded its session history and ignored the user's settings. The guide shows the setting that blocks all online models. Client-only Macs keep `opencode-local`.
