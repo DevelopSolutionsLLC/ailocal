@@ -42,7 +42,8 @@ def present(name: str) -> bool:
     if name == "vscode":
         return shutil.which("code") is not None or _vscode_app() is not None
     if name == "opencode":
-        return shutil.which("opencode") is not None
+        from . import opencode_setup
+        return opencode_setup.command() is not None
     return shutil.which({"claude": "claude", "codex": "codex"}[name]) is not None
 
 

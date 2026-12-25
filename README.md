@@ -1,6 +1,6 @@
 # ailocal
 
-Run Claude Code, Codex CLI, OpenCode and VS Code Copilot Chat against local models on your Mac. ailocal serves models through Ollama behind an OpenAI- and Anthropic-compatible proxy on `127.0.0.1:4000`, picks models that fit your memory, verifies every download against a pinned hash, installs OpenCode, and configures each supported client it finds. With a local model, nothing leaves your machine unless the agent searches the web or a public documentation service. OpenCode also lists online models; the [guide](docs/guide.md#opencode) shows how to block them.
+Run Claude Code, Codex CLI, OpenCode and VS Code Copilot Chat against local models on your Mac. ailocal serves models through Ollama behind an OpenAI- and Anthropic-compatible proxy on `127.0.0.1:4000`, picks models that fit your memory, verifies every download against a pinned hash, installs OpenCode, and configures each supported client it finds. With a local model, nothing leaves your machine unless the agent searches the web or a public documentation service. OpenCode can also use online models once you sign in to a provider; see the [guide](docs/guide.md#opencode).
 
 **Full-install requirements:** macOS on Apple Silicon, 16 GB unified memory, [Homebrew](https://brew.sh). Allow 10–55 GB for models, depending on tier. Client-only mode does not install or size local models.
 
@@ -41,7 +41,7 @@ ailocal check                                        # success: CHECK: OK on the
 ```bash
 claude-local        # Claude Code against your local models (open a new terminal first)
 codex-local         # Codex CLI against your local models
-opencode            # OpenCode with your local models and its online ones
+opencode            # OpenCode with your local models
 ```
 
 **VS Code** keeps API keys where no other program can write them, so paste the key once:

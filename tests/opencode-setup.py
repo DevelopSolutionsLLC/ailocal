@@ -14,7 +14,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from harness import Suite
-from ailocal import clients, opencode, opencode_setup as setup, runtime
+from ailocal import clients, opencode, opencode_setup as setup, policy, runtime
 
 MODELS = {"ailocal-primary": {"max_input_tokens": 100, "max_output": 20, "supports_function_calling": True}}
 KEY = "sk-fixture"
@@ -56,46 +56,69 @@ def fresh(suite):
         provider = data["providers"]["ailocal"]
         key = setup.key_path()
         limits = provider["models"]["ailocal-primary"]["limit"]
-        first = (done, opencode.installed_version(), command.readlink() == setup.binary(), data["model"], data["update"],
-                 data["plugins"], provider["settings"], limits, KEY in text, key.read_text(), key.stat().st_mode & 0o777)
+        defaults = {k: v for k, v in data.items() if k != "providers"} == setup.DEFAULTS
+        first = (done, opencode.installed_version(), command.readlink() == setup.binary(), defaults,
+                 provider["settings"], limits, KEY in text, key.read_text(), key.stat().st_mode & 0o777)
         removed = setup.remove()
         left = [str(p.relative_to(root)) for p in root.rglob("*opencode*") if ".bak." not in p.name and p.is_file()]
-    want = (True, "2.6.1", True, "ailocal/ailocal-primary", "disable", [setup.HIDE_OLLAMA],
+    want = (True, "2.6.1", True, True,
             {"baseURL": "http://127.0.0.1:4999/v1", "apiKey": f"{{file:{key}}}"},
             {"context": 120, "input": 100, "output": 20}, False, KEY, 0o600)
     suite.check(first == want and len(removed) == 4 and not left,
-                "a new Mac gets the pinned release, the proxy and its limits with the key only in a private file, "
-                "and removal leaves nothing", repr((first, removed, left)))
+                "a new Mac gets the pinned release, the proxy, its limits and no keyless online provider, with the key "
+                "only in a private file, and removal leaves nothing", repr((first, removed, left)))
 
 
 def existing(suite):
-    mine = {"model": "lmstudio/x", "plugins": ["p"], "providers": {"mine": {"name": "m"}}, "share": "manual"}
+    mine = {"model": "ollama/x", "plugins": ["p"], "providers": {"mine": {"name": "m"}}}
     with machine() as (root, _, _said):
         path = setup.settings_path()
         path.parent.mkdir(parents=True)
+        (jsonc := path.with_suffix(".jsonc")).write_text('{ // mine\n "model": "ollama/x" }')
+        beside = (setup.setup(adopt=False), path.exists())
+        jsonc.unlink()
         (real := root / "dotfiles.json").write_text(json.dumps(mine))
         path.symlink_to(real)
         untouched = (setup.setup(adopt=False), settings() == mine)
-        adopted = setup.setup(adopt=True)
-        merged, linked = settings(), (root / "config/opencode/opencode.json").is_symlink()
-        # A later start refreshes the provider, never a default the user undid.
-        real.write_text(json.dumps({**merged, "plugins": ["p"], "update": "notify"}))
-        with patch.object(clients, "_master_key", return_value="sk-rotated"), \
-                patch.object(runtime, "proxy_url", return_value="http://127.0.0.1:5000"):
-            setup.refresh()
-        later = settings()
-        kept = (later["plugins"], later["update"], later["providers"]["ailocal"]["settings"]["baseURL"],
-                setup.key_path().read_text())
+        adopted, merged = setup.setup(adopt=True), settings()
+        ours = merged["providers"].pop("ailocal")
         setup.remove()
-        back = settings()
+        back = (settings() == mine, path.is_symlink())
         real.write_text('{ // comment\n "model": "x" }')
         commented = (setup.setup(adopt=True), real.read_text().startswith("{ // comment"))
-    suite.check(untouched == (False, True) and adopted and linked and merged["model"] == "lmstudio/x"
-                and merged["providers"]["mine"] == {"name": "m"} and merged["plugins"] == ["p", setup.HIDE_OLLAMA]
-                and kept == (["p"], "notify", "http://127.0.0.1:5000/v1", "sk-rotated")
-                and back == {**mine, "update": "notify", "$schema": merged["$schema"]} and commented == (False, True),
-                "existing settings change only on request, keep the user's choices and symlink, follow a rotated key "
-                "and port, and are left alone when they hold comments", repr((untouched, merged, kept, back, commented)))
+    suite.check(beside == untouched[:1] + (False,) and untouched == (False, True) and adopted and merged == mine
+                and ours["name"] == "ailocal" and back == (True, True) and commented == (False, True),
+                "existing settings, in either file, gain only the provider and only on request; removal restores them; "
+                "a file with comments is left alone", repr((beside, untouched, adopted, merged, back, commented)))
+
+
+def running(suite):
+    got = {}
+    with machine() as (root, _, said):
+        setup.setup(adopt=False)
+        path = setup.settings_path()
+        os.utime(path, (1, 1))
+        setup.refresh()
+        got["unchanged"] = path.stat().st_mtime == 1
+        with patch.object(clients, "_master_key", return_value="sk-rotated"):
+            setup.refresh()
+        got["key only"] = (path.stat().st_mtime > 1, setup.key_path().read_text())
+        with patch.object(runtime, "proxy_url", return_value="http://127.0.0.1:5000"):
+            path.parent.chmod(0o500)
+            setup.refresh()
+            path.parent.chmod(0o700)
+            got["read-only"] = "were not updated" in said.getvalue()
+            with patch.object(opencode, "local_models", side_effect=policy.ProfileError("CODE", "bad")):
+                setup.refresh()
+            setup.refresh()
+        got["port"] = settings()["providers"]["ailocal"]["settings"]["baseURL"]
+        path.write_text("// note\n" + path.read_text())
+        setup.refresh()
+        got["commented"] = ("no longer plain JSON" in said.getvalue(), any("KEPT" in line for line in setup.remove()))
+    want = {"unchanged": True, "key only": (True, "sk-rotated"), "read-only": True, "port": "http://127.0.0.1:5000/v1",
+            "commented": (True, True)}
+    suite.check(got == want, "a start passes a new key or port to a running OpenCode, and warns instead of failing on "
+                "a read-only directory, a bad profile or a commented file", repr(got))
 
 
 def foreign(suite):
@@ -107,13 +130,18 @@ def foreign(suite):
                                 str(command) in setup.remedy())
         setup.remove()
         got["kept on removal"] = command.is_file()
+        # An interrupted install can leave the version's directory empty-handed.
+        setup.binary().parent.mkdir(parents=True)
+        (setup.binary().parent / "partial").touch()
         setup.download()
         command.write_bytes(setup.binary().read_bytes())
-        got["same release"] = (setup.setup(adopt=True), command.is_symlink())
+        with patch.object(setup, "link", return_value=command), \
+                patch.dict(os.environ, {"PATH": "/usr/bin:/bin"}):
+            got["same release, not on PATH"] = (setup.setup(adopt=True), command.is_symlink())
     with machine(tamper=True) as (_, command, said):
         got["bad checksum"] = (setup.setup(adopt=True), command.exists(), setup.binary().exists(),
                                "checksum" in said.getvalue())
-    want = {"other release": (False, False, False, True), "kept on removal": True, "same release": (True, True),
+    want = {"other release": (False, False, False, True), "kept on removal": True, "same release, not on PATH": (True, True),
             "bad checksum": (False, False, False, True)}
     suite.check(got == want, "an OpenCode ailocal did not install is kept and named, a copy of the same release becomes "
                 "the link, and a wrong checksum installs nothing", repr(got))
@@ -142,7 +170,7 @@ def upgrade(suite):
 
 def main():
     suite = Suite("OPENCODE INSTALL AND SETTINGS")
-    for section in (fresh, existing, foreign, upgrade):
+    for section in (fresh, existing, running, foreign, upgrade):
         section(suite)
     return suite.report()
 
