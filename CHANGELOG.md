@@ -2,6 +2,18 @@
 
 Release policy and the meaning of each bump: [docs/maintenance.md](docs/maintenance.md#releasing).
 
+## v0.19.0 (unreleased, minor) — OpenCode included
+
+### Added
+
+- `ailocal install` installs OpenCode 2.6.1 from its pinned release archive and adds the local models to OpenCode's own settings, beside its online ones (#238). `ailocal clients opencode` does the same on an existing installation. An OpenCode that ailocal did not install is kept, and existing settings change only when `ailocal clients opencode` is run.
+- `ailocal start` moves an OpenCode that ailocal installed to the version its release was tested with, and `ailocal audit` checks that version for advisories (#238).
+- Client-only `ailocal clients opencode` downloads the release that `opencode-local` needs (#238).
+
+### Removed
+
+- The `opencode-local` command on full installations (#238): use `opencode`. It discarded its session history and ignored the user's settings. The guide shows the setting that blocks online models. Client-only Macs keep `opencode-local`.
+
 ## v0.18.1 (2026-12-24, patch) — supporting tools
 
 ### Added

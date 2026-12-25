@@ -100,6 +100,7 @@ def _suites(full: bool) -> list:
             ("client-only connection record and routing", [py, "tests/remote.py"]),
             ("remote gateway failure handling", [py, "tests/remote_failures.py"]),
             ("OpenCode native LiteLLM integration", [py, "tests/opencode.py"]),
+            ("OpenCode install, settings, upgrade and removal", [py, "tests/opencode-setup.py"]),
             ("client-only install", [py, "tests/remote_install.py"]),
             ("client-only launch", [py, "tests/remote_launch.py"]),
             ("client-only commands", [py, "tests/remote_cli.py"]),

@@ -1,6 +1,6 @@
 # ailocal
 
-Run Claude Code, Codex CLI, OpenCode and VS Code Copilot Chat against local models on your Mac. ailocal serves models through Ollama behind an OpenAI- and Anthropic-compatible proxy on `127.0.0.1:4000`, picks models that fit your memory, verifies every download against a pinned hash, and configures each supported client it finds. Nothing leaves your machine unless the agent searches the web or a public documentation service.
+Run Claude Code, Codex CLI, OpenCode and VS Code Copilot Chat against local models on your Mac. ailocal serves models through Ollama behind an OpenAI- and Anthropic-compatible proxy on `127.0.0.1:4000`, picks models that fit your memory, verifies every download against a pinned hash, installs OpenCode, and configures each supported client it finds. With a local model, nothing leaves your machine unless the agent searches the web or a public documentation service. OpenCode also lists online models; the [guide](docs/guide.md#opencode) shows how to block them.
 
 **Full-install requirements:** macOS on Apple Silicon, 16 GB unified memory, [Homebrew](https://brew.sh). Allow 10–55 GB for models, depending on tier. Client-only mode does not install or size local models.
 
@@ -34,14 +34,14 @@ ailocal install
 ailocal check                                        # success: CHECK: OK on the last line
 ```
 
-`ailocal install` asks before touching client configuration, is safe to re-run, and refuses while `/Applications/Ollama.app` exists. Optional language servers for Claude Code are in the [guide](docs/guide.md#what-a-local-session-gets).
+`ailocal install` also installs OpenCode. It asks before touching existing client configuration, is safe to re-run, and refuses while `/Applications/Ollama.app` exists. Optional language servers for Claude Code are in the [guide](docs/guide.md#what-a-local-session-gets).
 
 ## Use
 
 ```bash
 claude-local        # Claude Code against your local models (open a new terminal first)
 codex-local         # Codex CLI against your local models
-opencode-local      # OpenCode against your local models
+opencode            # OpenCode with your local models and its online ones
 ```
 
 **VS Code** keeps API keys where no other program can write them, so paste the key once:

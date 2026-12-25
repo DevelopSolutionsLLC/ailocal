@@ -12,7 +12,7 @@ import time
 from unittest.mock import patch
 
 from harness import REPO, Suite
-from ailocal import clients, generation, opencode, policy, runtime
+from ailocal import generation, opencode, policy
 
 ORIGIN = "https://proxy.example.test"
 MODELS = {"ailocal-primary": {"max_input_tokens": 100, "max_output": 20,
@@ -68,7 +68,7 @@ def interrupted(root, number, group):
     temporary = root / f"tmp-{number}"
     temporary.mkdir()
     env = {"HOME": os.environ["HOME"], "PATH": f"{root}:/usr/bin:/bin", "TMPDIR": str(temporary),
-           "PYTHONPATH": str(REPO / "src")}
+           "PYTHONPATH": str(REPO / "src"), "AILOCAL_RUNTIMES": str(root / "runtimes")}
     with subprocess.Popen([sys.executable, "-P", "-c", script], env=env, cwd=root, text=True, start_new_session=True,
                           stdout=subprocess.PIPE, stderr=subprocess.PIPE) as process:
         child = int(process.stdout.readline())
@@ -126,7 +126,7 @@ def main():
         binary.chmod(0o700)
         ca = root / "fixture.pem"
         ca.touch()
-        with patch.dict(os.environ, {"PATH": folder, "OPENCODE_CONFIG": "foreign",
+        with patch.dict(os.environ, {"PATH": folder, "AILOCAL_RUNTIMES": str(root / "runtimes"), "OPENCODE_CONFIG": "foreign",
                                      "OPENAI_API_KEY": "hosted", "LITELLM_BASE_URL": "foreign",
                                      "OPENCODE_SERVER_URL": "foreign"}), \
                 patch.object(opencode, "_managed_paths", return_value=(root / "managed",)):
@@ -148,17 +148,13 @@ def main():
                              signal.SIGQUIT: (131, "", False, True, False, []),
                              signal.SIGINT: (9, "finished", False, True, False, [])},
                     "a closed terminal or a kill ends the client and deletes the key; Ctrl-C is the client's", repr(ends))
-    profile = {"primary": {"context_input": 100, "max_output": 20}}
-    with patch.object(runtime, "proxy_url", return_value="http://127.0.0.1:4999"), \
-            patch.object(policy, "active_tier", return_value="64gb"), \
-            patch.object(generation, "load_models_yaml", return_value=profile), \
-            patch.object(clients, "_master_key", return_value="fixture-key"), \
-            patch.object(opencode, "launch", return_value=0) as local_launch:
-        local = opencode.launch_local(["run", "fixture"])
-        call = local_launch.call_args
-        suite.check(local == 0 and call.args[0] == "http://127.0.0.1:4999"
-                    and call.args[2]["ailocal-primary"]["max_input_tokens"] == 100,
-                    "local launch uses the active profile and custom loopback port")
+    profile = {"primary": {"context_input": 100, "max_output": 20}, "completion": {"context_input": 10, "max_output": 5}}
+    with patch.object(policy, "active_tier", return_value="64gb"), \
+            patch.object(generation, "load_models_yaml", return_value=profile):
+        entries = opencode.model_entries(opencode.local_models())
+    suite.check(entries == {"ailocal-primary": {"limit": {"context": 120, "input": 100, "output": 20},
+                                                "capabilities": {"tools": True}}},
+                "a full install offers the active profile's chat roles with their limits", repr(entries))
     return suite.report()
 
 

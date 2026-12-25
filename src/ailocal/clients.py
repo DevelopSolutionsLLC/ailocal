@@ -29,7 +29,7 @@ CLIENTS: dict[str, tuple[str, str]] = {
     "claude": ("Claude Code", "brew install --cask claude-code"),
     "codex":  ("Codex CLI",   "brew install --cask codex"),
     "vscode": ("VS Code",     "brew install --cask visual-studio-code"),
-    "opencode": ("OpenCode",  "install OpenCode 2.6.1; see the guide"),
+    "opencode": ("OpenCode",  "ailocal clients opencode"),
 }
 
 
@@ -42,7 +42,7 @@ def present(name: str) -> bool:
     if name == "vscode":
         return shutil.which("code") is not None or _vscode_app() is not None
     if name == "opencode":
-        return shutil.which("opencode2") is not None or shutil.which("opencode") is not None
+        return shutil.which("opencode") is not None
     return shutil.which({"claude": "claude", "codex": "codex"}[name]) is not None
 
 
@@ -1033,8 +1033,10 @@ def lsp_baseline(root: Path, label: str) -> None:
 
 
 def target_opencode() -> None:
-    """The shell launcher delegates to the isolated native provider."""
-    info("OpenCode: opencode-local launcher configured")
+    """Install the tested release and add the proxy to the user's settings."""
+    from . import opencode_setup
+    step("OpenCode")
+    opencode_setup.setup(adopt=True)
 
 
 _TARGETS = {"vscode": target_vscode, "codex": target_codex, "claude": target_claude, "opencode": target_opencode}
@@ -1048,8 +1050,9 @@ def remove_client_writes(dry: bool = False) -> list[str]:
     Returns:
         One line per action.
     """
+    from . import opencode_setup
     verb = "would remove" if dry else "removed"
-    lines: list[str] = []
+    lines = opencode_setup.remove(dry)
 
     rc = _zshrc()
     if rc.is_file():
