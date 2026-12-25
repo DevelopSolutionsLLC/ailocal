@@ -14,17 +14,21 @@ from . import opencode, policy, version_policy
 from .report import ok, warn
 
 PROVIDER = "ailocal"
-#: Ollama's own list offers the same models without the profile's limits.
-HIDE_OLLAMA = "-opencode.provider.ollama"
-
-
-def _root() -> Path:
-    return policy.ollama_runtime_root().parent / "opencode"
+#: What a new settings file starts with; settings that exist never get these.
+DEFAULTS: dict[str, Any] = {
+    "$schema": "https://opencode.ai/config.json", "model": f"{PROVIDER}/ailocal-primary",
+    # ailocal releases carry the tested version.
+    "update": "disable",
+    # Ollama's own list offers the same models without the profile's limits.
+    "plugins": ["-opencode.provider.ollama"],
+    # OpenCode answers from this keyless online provider, without saying so,
+    # when it cannot resolve the default model.
+    "policies": [{"action": "provider.use", "resource": "opencode", "effect": "deny"}]}
 
 
 def binary() -> Path:
     """Return where this ailocal release keeps its OpenCode."""
-    return _root() / opencode.VERSION / "opencode"
+    return policy.opencode_root() / opencode.VERSION / "opencode"
 
 
 def link() -> Path:
@@ -33,10 +37,15 @@ def link() -> Path:
     return (Path(found).parent if found else Path.home() / ".local" / "bin") / "opencode"
 
 
+def command() -> str | None:
+    """Return the `opencode` a shell runs, or ailocal's when PATH lacks it."""
+    return shutil.which("opencode") or (str(link()) if link().is_file() else None)
+
+
 def settings_path() -> Path:
-    """Return OpenCode's user settings; a dotfiles symlink stays a symlink."""
+    """Return the OpenCode settings file that ailocal edits."""
     base = os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config"
-    return (Path(base) / "opencode" / "opencode.json").resolve()
+    return Path(base) / "opencode" / "opencode.json"
 
 
 def key_path() -> Path:
@@ -44,15 +53,15 @@ def key_path() -> Path:
 
 
 def _owned(path: Path) -> bool:
-    return path.is_symlink() and path.readlink().is_relative_to(_root())
+    return path.is_symlink() and path.readlink().is_relative_to(policy.opencode_root())
 
 
 def download() -> None:
     """Install the pinned archive whole or not at all."""
     from .primitives import sha256_file
-    _root().mkdir(parents=True, exist_ok=True)
+    policy.opencode_root().mkdir(parents=True, exist_ok=True)
     print(f"  Downloading OpenCode {opencode.VERSION}")
-    with tempfile.TemporaryDirectory(prefix=".download-", dir=_root()) as folder:
+    with tempfile.TemporaryDirectory(prefix=".download-", dir=policy.opencode_root()) as folder:
         archive, staged = Path(folder) / "opencode.zip", Path(folder) / opencode.VERSION
         with urllib.request.urlopen(opencode.ARCHIVE_URL, timeout=30) as response, archive.open("wb") as stream:
             shutil.copyfileobj(response, stream)
@@ -63,6 +72,7 @@ def download() -> None:
                 (staged / "opencode").open("wb") as stream:
             shutil.copyfileobj(source, stream)
         (staged / "opencode").chmod(0o755)
+        shutil.rmtree(binary().parent, ignore_errors=True)
         os.replace(staged, binary().parent)
 
 
@@ -86,7 +96,7 @@ def install() -> bool:
         staged.symlink_to(binary())
         os.replace(staged, path)
         ok(f"OpenCode {opencode.VERSION} installed: {path}")
-    for old in _root().iterdir():
+    for old in policy.opencode_root().iterdir():
         if old != binary().parent:
             shutil.rmtree(old, ignore_errors=True)
     return True
@@ -117,17 +127,32 @@ def configured() -> bool:
         return False
 
 
+def _unreadable() -> bool:
+    """Return whether settings that name the provider no longer parse."""
+    try:
+        _read()
+    except OSError:
+        return False
+    except ValueError:
+        return f'"{PROVIDER}"' in settings_path().read_text(encoding="utf-8", errors="replace")
+    return False
+
+
+def _write(data: dict[str, Any]) -> None:
+    from . import clients
+    # Resolved, so a dotfiles symlink stays a symlink.
+    clients._write_json(settings_path().resolve(), data, 2)
+
+
 def configure(*, adopt: bool) -> bool:
     """Add or refresh the provider in the user's OpenCode settings.
-
-    The first time also sets defaults the user has not chosen. Later calls
-    touch only the provider, so a changed default stays changed.
 
     Args:
         adopt: Allow the first change to settings that already exist.
     """
     from . import clients, remote
     path, block = settings_path(), provider()
+    existing = path.exists() or path.with_suffix(".jsonc").exists()
     try:
         data = _read()
     except (OSError, ValueError):
@@ -135,30 +160,28 @@ def configure(*, adopt: bool) -> bool:
         print(json.dumps({PROVIDER: block}, indent=2))
         return False
     known = data.get("providers", {})
-    if PROVIDER not in known and path.exists() and not adopt:
-        print(f"  {path} is yours and was not changed. To add the local models: ailocal clients opencode")
+    if PROVIDER not in known and existing and not adopt:
+        print("  Your OpenCode settings were not changed. To add the local models: ailocal clients opencode")
         return False
     key = clients._master_key().encode()
-    if not key_path().is_file() or key_path().read_bytes() != key:
+    if rotated := not key_path().is_file() or key_path().read_bytes() != key:
         remote.write_private(key_path(), key)
-    merged = {**data, "providers": {**known, PROVIDER: block}}
-    if PROVIDER not in known:
-        merged = {"$schema": "https://opencode.ai/config.json", "model": f"{PROVIDER}/ailocal-primary",
-                  # ailocal releases carry the tested version.
-                  "update": "disable", **merged,
-                  "plugins": [*(p for p in data.get("plugins", []) if p != HIDE_OLLAMA), HIDE_OLLAMA]}
+    merged = {**({} if existing else DEFAULTS), **data, "providers": {**known, PROVIDER: block}}
     if merged != data:
         clients.backup(path)
-        clients._write_json(path, merged, 2)
         ok(f"OpenCode offers the local models: {path}")
-    if (chosen := merged.get("model")) != f"{PROVIDER}/ailocal-primary" and PROVIDER not in known:
-        print(f"  Your default model stays {chosen}; choose ailocal-primary with /models.")
+        if PROVIDER not in known and existing:
+            print(f"  Your default model is unchanged; choose {PROVIDER}/ailocal-primary with /models. "
+                  "The guide shows how to block online models.")
+    # A running OpenCode rereads the key only when its settings are written.
+    if merged != data or rotated:
+        _write(merged)
     return True
 
 
 def remedy() -> str:
     """Return how to get the tested release onto PATH as `opencode`."""
-    found = shutil.which("opencode")
+    found = command()
     if not found or _owned(Path(found)):
         return "ailocal clients opencode"
     return f"{found} is not ailocal's: remove it, then run ailocal clients opencode"
@@ -172,19 +195,26 @@ def is_older(found: str) -> bool:
 
 def setup(*, adopt: bool) -> bool:
     """Install and configure OpenCode; a failure leaves the proxy usable."""
+    from .checks import PASS, render
+    from .checks.host import check_opencode_release
     try:
         if not install():
             warn(f"{link()} is not ailocal's and was kept")
     except (OSError, ValueError) as error:
         warn(f"OpenCode {opencode.VERSION} was not installed: {error}")
-    found = opencode.installed_version()
     # The settings are for the tested release; an older one may refuse them.
-    if found is None or is_older(found):
-        warn("OpenCode is not on PATH; its settings were not changed" if found is None else
-             f"OpenCode {found or 'release unknown'} is not the tested {opencode.VERSION}; its settings were not changed")
-        print(f"      → {remedy()}")
+    if (release := check_opencode_release()).status is not PASS:
+        render([release])
         return False
-    return configure(adopt=adopt)
+    return _configure_or_warn(adopt=adopt)
+
+
+def _configure_or_warn(*, adopt: bool) -> bool:
+    try:
+        return configure(adopt=adopt)
+    except (OSError, ValueError, policy.ProfileError) as error:
+        warn(f"OpenCode's settings were not updated: {error}")
+        return False
 
 
 def refresh() -> None:
@@ -198,13 +228,15 @@ def refresh() -> None:
         except (OSError, ValueError) as error:
             warn(f"OpenCode stays at its current version; {opencode.VERSION} was not installed: {error}")
     if configured():
-        configure(adopt=False)
+        _configure_or_warn(adopt=False)
+    elif _unreadable():
+        warn(f"{settings_path()} is no longer plain JSON; its {PROVIDER} provider was not updated")
 
 
 def remove_unlinked() -> None:
     """Remove a client-only download, unless a full install here uses it."""
     if not _owned(link()):
-        shutil.rmtree(_root(), ignore_errors=True)
+        shutil.rmtree(policy.opencode_root(), ignore_errors=True)
 
 
 def remove(dry: bool = False) -> list[str]:
@@ -215,22 +247,26 @@ def remove(dry: bool = False) -> list[str]:
     if configured():
         data = _read()
         data["providers"].pop(PROVIDER)
-        data["plugins"] = [p for p in data.get("plugins", []) if p != HIDE_OLLAMA]
-        if str(data.get("model", "")).startswith(PROVIDER + "/"):
-            data.pop("model")
-        kept = {k: v for k, v in data.items() if v or k not in ("providers", "plugins")}
+        # Only a file ailocal created holds this entry beside the provider.
+        created = data.get("plugins") == DEFAULTS["plugins"]
+        kept = {k: v for k, v in data.items()
+                if (v or k != "providers") and not (created and v == DEFAULTS.get(k))}
+        if str(kept.get("model", "")).startswith(PROVIDER + "/"):
+            kept.pop("model")
         if not dry:
             clients.backup(path)
-            if kept.keys() <= {"$schema", "update"}:
-                path.unlink()
+            if kept or path.is_symlink():
+                _write(kept)
             else:
-                clients._write_json(path, kept, 2)
-        lines.append(f"{verb} the ailocal provider from {path}")
+                path.unlink()
+        lines.append(f"{verb} the {PROVIDER} provider from {path}")
+    elif _unreadable():
+        lines.append(f"KEPT {path}: not plain JSON; delete its {PROVIDER} provider yourself")
     if _owned(link()):
         if not dry:
             link().unlink()
         lines.append(f"{verb} {link()}")
-    for owned in (_root(), key_path()):
+    for owned in (policy.opencode_root(), key_path()):
         if owned.exists():
             if not dry:
                 shutil.rmtree(owned) if owned.is_dir() else owned.unlink()

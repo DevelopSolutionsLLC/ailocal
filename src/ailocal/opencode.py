@@ -92,11 +92,12 @@ def _version(binary: str, env: dict[str, str], cwd: Path) -> str:
 
 
 def installed_version() -> str | None:
-    """Return the release of `opencode` on PATH, "" if unknown, or None.
+    """Return the installed `opencode`'s release, "" if unknown, or None.
 
     `opencode --version` creates its data directories, so it gets private ones.
     """
-    binary = shutil.which("opencode")
+    from . import opencode_setup
+    binary = opencode_setup.command()
     if not binary:
         return None
     with tempfile.TemporaryDirectory(prefix="ailocal-opencode-") as folder:

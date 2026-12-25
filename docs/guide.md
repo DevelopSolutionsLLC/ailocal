@@ -46,18 +46,18 @@ Local models are capable everyday assistants, not frontier models: expect strong
 
 ### OpenCode
 
-`ailocal install` downloads the OpenCode release this ailocal version was tested with, checks it against a pinned SHA-256, and links it as `opencode` beside the `ailocal` command. It then adds an `ailocal` provider to `~/.config/opencode/opencode.json`:
+`ailocal install` downloads the OpenCode release this ailocal version was tested with, checks it against a pinned SHA-256, and links it as `opencode` beside the `ailocal` command. It then adds an `ailocal` provider with the active profile's limits to `~/.config/opencode/opencode.json`. `ailocal start` updates the provider after a profile, port or key change. The proxy key stays in `~/.local/state/ailocal/opencode.key`, readable only by you; the settings refer to that file.
 
-- `ailocal-primary` is the default model. `/models` lists the other local roles and OpenCode's online models.
-- Each local model carries the active profile's context and output limits. `ailocal start` updates them after a profile, port or key change.
-- OpenCode's own list of Ollama models is hidden, because it offers the same models with Ollama's default window: 32,768 tokens instead of 163,840 on a 32 GB Mac (2026-12-24).
-- OpenCode's updater is off. A new ailocal release brings the next tested version.
+On a Mac without OpenCode settings, ailocal also sets these defaults, which are yours to change:
 
-The proxy key stays in `~/.local/state/ailocal/opencode.key`, readable only by you; the settings refer to that file.
+| Setting | Effect |
+|---|---|
+| `model` | sessions start on `ailocal-primary`; `/models` lists the others |
+| `policies` | blocks OpenCode's free online models, which need no sign-in. OpenCode answers from one, without saying so, when the default model is unavailable |
+| `plugins` | hides OpenCode's own list of Ollama models. It offers the same models with Ollama's default window: 32,768 tokens instead of 163,840 on a 32 GB Mac (2026-12-24) |
+| `update` | turns off OpenCode's update notice; a new ailocal release brings the next tested version |
 
-Settings that already exist are changed only by `ailocal clients opencode`, after a backup, and keep your default model. ailocal does not replace an `opencode` it did not install: `ailocal check` names one that is older than the tested version. To use ailocal's, remove yours and run `ailocal clients opencode`.
-
-**Online models** receive the prompts and files of any session that uses them. To allow only local models, add this to `opencode.json`:
+**Online models** appear in `/models` after you sign in to a provider with `/connect`. A session that uses one sends its prompts and files there. To allow only local models, replace `policies` with:
 
 ```json
 "policies": [
@@ -65,6 +65,10 @@ Settings that already exist are changed only by `ailocal clients opencode`, afte
   {"action": "provider.use", "resource": "ailocal", "effect": "allow"}
 ]
 ```
+
+**Existing settings** are changed only by `ailocal clients opencode`, after a backup, and gain only the provider. If your default model there is `ollama/…`, change it to `ailocal/ailocal-primary` for the profile's limits, and consider the `policies` entry above.
+
+**An `opencode` from elsewhere** is never replaced. `ailocal check` names one that is older than the tested version. To use ailocal's, remove yours and run `ailocal clients opencode`.
 
 ### claude-local compared with hosted claude
 

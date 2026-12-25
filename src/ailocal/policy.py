@@ -28,6 +28,11 @@ def ollama_runtime_root() -> Path:
             else _xdg("XDG_DATA_HOME", ".local", "share") / "ailocal" / "runtimes")
 
 
+def opencode_root() -> Path:
+    """Return where ailocal keeps the OpenCode it installed."""
+    return ollama_runtime_root().parent / "opencode"
+
+
 def ollama_patch_spec() -> dict:
     """Return the reviewed source and patch declaration shipped with ailocal."""
     root = data_root() / "deploy" / "ollama"
