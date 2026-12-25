@@ -204,7 +204,11 @@ def removal() -> None:
         (vs / "chatLanguageModels.json").write_text(json.dumps(
             [{"name": C.VSCODE_PROVIDER_NAME, "vendor": C.VSCODE_VENDOR, "models": []}, {"name": "other", "vendor": "v"}]))
         (vs / "settings.json").write_text(json.dumps({**C.RECOMMENDED_SETTINGS, "editor.fontSize": 13}))
-        env = {"ZDOTDIR": str(zd), "COPILOT_HOME": str(cop), "AILOCAL_VSCODE_USER": str(vs)}
+        # Every root the removal reads: a missed one deletes the real files.
+        (b / "ailocal").touch(mode=0o755)
+        env = {"ZDOTDIR": str(zd), "COPILOT_HOME": str(cop), "AILOCAL_VSCODE_USER": str(vs), "PATH": str(b),
+               "XDG_CONFIG_HOME": str(b / "config"), "AILOCAL_STATE": str(b / "state"),
+               "AILOCAL_RUNTIMES": str(b / "data/runtimes")}
         with patch.dict(os.environ, env), patch.object(C, "backup", lambda p: True):
             lines = C.remove_client_writes()
         check(rc.read_text() == "export FOO=1\n\n" and not (cop / "instructions" / "ailocal.instructions.md").exists()
