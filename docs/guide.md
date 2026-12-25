@@ -14,7 +14,7 @@ Setup authenticates `/v1/models` and `/model/info`, requires an `ailocal-primary
 |---|---|---|---|
 | `codex-local` | 0.177.4 or newer | all of Codex's | kept in `remote/codex` |
 | `claude-local` | 2.1.346 or newer | all of Claude Code's | kept in `remote/claude`; project `.claude/settings.json` files are not loaded |
-| `opencode-local` | exactly 2.6.1 | none, or `run 'prompt'` | temporary, deleted at exit |
+| `opencode-local` | exactly 2.6.1, downloaded by `ailocal clients` | none, or `run 'prompt'` | temporary, deleted at exit |
 
 Every session starts on `ailocal-primary`; choose another model with `--model` or `/model`. Machine-managed Codex or Claude policy outranks the launcher, and OpenCode refuses to start where such policy exists.
 
@@ -22,7 +22,7 @@ The launchers pass your environment on to the client and its tools, without `ANT
 
 The gateway key is kept out of the environment of the tools a client runs. It is not isolated from other programs running as you, which can read the connection record or OpenCode's temporary store. OpenCode's store is deleted when it exits, and when the launcher receives a hang-up or termination signal; after a forced kill (`SIGKILL`) or a crash, delete `ailocal-opencode-*` from `$TMPDIR` yourself. Tools started by OpenCode see temporary XDG directories, so a `gh` sign-in or `~/.config/git` settings are not visible to them.
 
-For Apple Silicon, the [OpenCode 2.6.1 release](https://github.com/anomalyco/opencode/releases/tag/v2.6.1) supplies `opencode-darwin-arm64.zip` with SHA-256 `9e7a7088b10584442031523d6881a105f9b8cf290ff2dab3bb1f28ee1876c7b9`. Startup `AGENTS.md` files are passed explicitly because project configuration discovery is disabled; nested files found later are not read. Do not configure credentials in custom media-download headers with 2.6.1: 2.6.0 changed how they cross origins.
+Startup `AGENTS.md` files are passed explicitly because project configuration discovery is disabled; nested files found later are not read. Do not configure credentials in custom media-download headers with 2.6.1: 2.6.0 changed how they cross origins.
 
 The existing VS Code provider remains a full-install integration. Client-only setup does not configure or replace VS Code's separately stored credentials. Client-only mode does not advertise the local research or delegation MCP servers and does not publish a Cadence integration contract. Cadence remains optional; its managed client instructions are therefore not automatically installed into these new remote roots.
 
@@ -34,7 +34,7 @@ Run `ailocal clients --remove` to remove unedited launchers, or `ailocal teardow
 |---|---|---|
 | Claude Code | `claude-local` | Full: tools, web search, research MCP, language servers, local artifacts |
 | Codex CLI | `codex-local` | Interactive and `exec` sessions, tools, file edits, web search, research MCP (measured on 0.163.0) |
-| OpenCode | `opencode-local` | Private standalone session using the native LiteLLM provider |
+| OpenCode | `opencode` | Local models beside OpenCode's online ones; see [OpenCode](#opencode) |
 | VS Code Copilot Chat | the `ailocal` models in the picker | Chat and inline completion |
 | Any OpenAI- or Anthropic-compatible app | `http://127.0.0.1:4000` | with the key in `~/.local/state/ailocal/env` |
 
@@ -43,6 +43,28 @@ The wrappers set process-scoped environment and a separate config root (`CLAUDE_
 `codex-local` runs in Codex's `workspace-write` sandbox without approval prompts: writes stay in the workspace and commands get no network. `codex-local --sandbox danger-full-access` lifts that for one session.
 
 Local models are capable everyday assistants, not frontier models: expect strong routine work, not hosted Opus or GPT results on the hardest problems.
+
+### OpenCode
+
+`ailocal install` downloads the OpenCode release this ailocal version was tested with, checks it against a pinned SHA-256, and links it as `opencode` beside the `ailocal` command. It then adds an `ailocal` provider to `~/.config/opencode/opencode.json`:
+
+- `ailocal-primary` is the default model. `/models` lists the other local roles and OpenCode's online models.
+- Each local model carries the active profile's context and output limits. `ailocal start` updates them after a profile, port or key change.
+- OpenCode's own list of Ollama models is hidden, because it offers the same models with Ollama's default window: 32,768 tokens instead of 163,840 on a 32 GB Mac (2026-12-24).
+- OpenCode's updater is off. A new ailocal release brings the next tested version.
+
+The proxy key stays in `~/.local/state/ailocal/opencode.key`, readable only by you; the settings refer to that file.
+
+Settings that already exist are changed only by `ailocal clients opencode`, after a backup, and keep your default model. ailocal does not replace an `opencode` it did not install: `ailocal check` names one that is older than the tested version. To use ailocal's, remove yours and run `ailocal clients opencode`.
+
+**Online models** receive the prompts and files of any session that uses them. To allow only local models, add this to `opencode.json`:
+
+```json
+"policies": [
+  {"action": "provider.use", "resource": "*", "effect": "deny"},
+  {"action": "provider.use", "resource": "ailocal", "effect": "allow"}
+]
+```
 
 ### claude-local compared with hosted claude
 
@@ -174,7 +196,7 @@ To move one: unpin, upgrade, `ailocal check`, pin again. Docker Desktop and VS C
 
 `ollama-binary` is Ollama's command-line release with no menu-bar app; ailocal runs its server under launchd and refuses to install while `/Applications/Ollama.app` exists. To switch from the app: `brew uninstall --cask ollama-app && brew install --cask ollama-binary`, then `ailocal install`; models stay in the shared store. Installs before #74 disabled the app's `com.ollama.ollama` login agent with a receipt at `~/Library/LaunchAgents/com.ailocal.ollama.restore.json`; install and teardown now re-enable it and delete the receipt (a one-release shim).
 
-To upgrade ailocal: `pipx install --force` the new release tag, then `ailocal start`. That regenerates the runtime; it does not change Ollama, models or pinned images. ailocal never runs Homebrew, so finish with the tools it depends on: `ailocal start` and `ailocal check` name a stock Ollama below the minimum release and an OpenCode other than the required one, each with its upgrade command, and `ailocal update` compares Ollama with the newest release the seven-day rule allows. A pinned cask must be unpinned first. To keep another OpenCode for your own use, put the required release on `PATH` as `opencode2`; `opencode-local` prefers that name.
+To upgrade ailocal: `pipx install --force` the new release tag, then `ailocal start`. That regenerates the runtime; it does not change Ollama, models or pinned images. ailocal never runs Homebrew, so finish with the tools it depends on: `ailocal start` and `ailocal check` name a stock Ollama below the minimum release, with its upgrade command, and `ailocal update` compares Ollama with the newest release the seven-day rule allows. A pinned cask must be unpinned first. An OpenCode that ailocal installed moves to the new release's tested version during `ailocal start`.
 
 ## Removing ailocal
 

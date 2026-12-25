@@ -22,17 +22,14 @@ from .remote import client_environment, gateway_origin, validate_key
 # Isolation depends on the CLI passing project=false to ConfigDiscovery.
 # https://github.com/anomalyco/opencode/blob/v2.6.1/packages/cli/src/server-process.ts
 VERSION = "2.6.1"
+ARCHIVE_URL = f"https://github.com/anomalyco/opencode/releases/download/v{VERSION}/opencode-darwin-arm64.zip"
+ARCHIVE_SHA256 = "9e7a7088b10584442031523d6881a105f9b8cf290ff2dab3bb1f28ee1876c7b9"
+PACKAGE = "@opencode/ai/providers/openai-compatible"
 
 
-def config(origin: str, models: dict[str, dict[str, Any]]) -> dict[str, Any]:
-    """Render only verified geometry and restrict inference to LiteLLM."""
-    local = re.fullmatch(r"http://127\.0\.0\.1:([0-9]+)", origin)
-    if local:
-        if not 1 <= int(local.group(1)) <= 65535:
-            raise ValueError("invalid local proxy port")
-    else:
-        origin = gateway_origin(origin)
-    entries: dict[str, Any] = {"ailocal-completion": {"disabled": True}}
+def model_entries(models: dict[str, dict[str, Any]]) -> dict[str, Any]:
+    """Render the chat aliases with their verified limits."""
+    entries: dict[str, Any] = {}
     for name in ("ailocal-primary", "ailocal-fast", "ailocal-cyber"):
         if name not in models:
             continue
@@ -50,6 +47,18 @@ def config(origin: str, models: dict[str, dict[str, Any]]) -> dict[str, Any]:
                          "capabilities": {"tools": tools}}
     if "ailocal-primary" not in entries:
         raise ValueError("OpenCode needs ailocal-primary")
+    return entries
+
+
+def config(origin: str, models: dict[str, dict[str, Any]]) -> dict[str, Any]:
+    """Render only verified geometry and restrict inference to LiteLLM."""
+    local = re.fullmatch(r"http://127\.0\.0\.1:([0-9]+)", origin)
+    if local:
+        if not 1 <= int(local.group(1)) <= 65535:
+            raise ValueError("invalid local proxy port")
+    else:
+        origin = gateway_origin(origin)
+    entries = {"ailocal-completion": {"disabled": True}, **model_entries(models)}
     # OpenCode picks a small model by hosted family names, so it would title
     # every session on the primary.
     agents = {"title": {"model": "litellm/ailocal-fast"}} if "ailocal-fast" in entries else {}
@@ -57,7 +66,7 @@ def config(origin: str, models: dict[str, dict[str, Any]]) -> dict[str, Any]:
         "agents": agents,
         "model": "litellm/ailocal-primary", "share": "disabled", "update": "disable",
         "experimental": {"litellm": True},
-        "providers": {"litellm": {"package": "@opencode/ai/providers/openai-compatible",
+        "providers": {"litellm": {"package": PACKAGE,
                                   "settings": {"baseURL": origin + "/v1"}, "models": entries}},
         "policies": [
             {"action": "provider.use", "resource": "*", "effect": "deny"},
@@ -67,8 +76,9 @@ def config(origin: str, models: dict[str, dict[str, Any]]) -> dict[str, Any]:
 
 
 def _binary() -> str | None:
-    # opencode2 lets the required release sit beside a user's own opencode.
-    return shutil.which("opencode2") or shutil.which("opencode")
+    from . import opencode_setup
+    owned = opencode_setup.binary()
+    return str(owned) if owned.is_file() else shutil.which("opencode")
 
 
 def _private_roots(root: Path) -> dict[str, str]:
@@ -82,11 +92,11 @@ def _version(binary: str, env: dict[str, str], cwd: Path) -> str:
 
 
 def installed_version() -> str | None:
-    """Return the release `opencode-local` would run, "" if unknown, or None.
+    """Return the release of `opencode` on PATH, "" if unknown, or None.
 
     `opencode --version` creates its data directories, so it gets private ones.
     """
-    binary = _binary()
+    binary = shutil.which("opencode")
     if not binary:
         return None
     with tempfile.TemporaryDirectory(prefix="ailocal-opencode-") as folder:
@@ -188,7 +198,7 @@ def launch(origin: str, key: str, models: dict[str, dict[str, Any]], argv: list[
         raise ValueError("managed OpenCode configuration may override the gateway")
     binary = _binary()
     if not binary:
-        raise ValueError(f"install @opencode/cli@{VERSION} to use OpenCode")
+        raise ValueError(f"OpenCode {VERSION} is not installed; run ailocal clients opencode")
     with _unwind_on_signal(), tempfile.TemporaryDirectory(prefix="ailocal-opencode-") as folder:
         root = Path(folder)
         env = client_environment()
@@ -201,7 +211,7 @@ def launch(origin: str, key: str, models: dict[str, dict[str, Any]], argv: list[
         except subprocess.TimeoutExpired:
             raise ValueError("OpenCode version check timed out") from None
         if found != VERSION:
-            raise ValueError(f"OpenCode {VERSION} is required for verified isolation")
+            raise ValueError(f"OpenCode {VERSION} is required for verified isolation; run ailocal clients opencode")
         credential = [{"id": "cred_" + uuid.uuid4().hex, "integrationID": "litellm", "label": "ailocal",
                        "active": True, "value": {"type": "key", "key": key, "metadata": {"baseURL": origin}}}]
         try:
@@ -216,14 +226,10 @@ def launch(origin: str, key: str, models: dict[str, dict[str, Any]], argv: list[
         return _supervise([binary, "--standalone", *argv], env)
 
 
-def launch_local(argv: list[str]) -> int:
-    """Use the active local profile and loopback proxy for OpenCode."""
-    from . import clients, generation, runtime
+def local_models() -> dict[str, dict[str, Any]]:
+    """Return the active profile's chat aliases in the gateway's terms."""
+    from . import generation
 
-    origin = runtime.proxy_url()
-    local = re.fullmatch(r"http://127\.0\.0\.1:([0-9]+)", origin)
-    if not local or not 1 <= int(local.group(1)) <= 65535:
-        raise ValueError("local OpenCode requires the configured loopback proxy")
     profile = generation.load_models_yaml(policy.profile_path(policy.active_tier()))
     models: dict[str, dict[str, Any]] = {}
     for role in ("primary", "fast", "cyber"):
@@ -234,4 +240,4 @@ def launch_local(argv: list[str]) -> int:
         if limits["max_output"] is None:
             raise ValueError("local profile is missing output geometry")
         models["ailocal-" + role] = {**limits, "supports_function_calling": True}
-    return launch(origin, clients._master_key(), models, argv)
+    return models

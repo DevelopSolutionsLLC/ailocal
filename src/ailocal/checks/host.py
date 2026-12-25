@@ -77,15 +77,15 @@ def check_ollama_release() -> CheckResult:
 
 
 def check_opencode_release() -> CheckResult:
-    """Check OpenCode is the one release `opencode-local` starts."""
-    from .. import opencode
+    """Check the `opencode` on PATH is not older than the tested release."""
+    from .. import opencode, opencode_setup
     found = opencode.installed_version()
     if found is None:
         return CheckResult("client", SKIP, "OpenCode not installed (optional)")
-    if found != opencode.VERSION:
-        return CheckResult("client", WARN, f"OpenCode {found or 'release unknown'}: opencode-local needs {opencode.VERSION}",
-                           remediation=f"install OpenCode {opencode.VERSION}, named opencode2 to keep yours; see the guide")
-    return CheckResult("client", PASS, f"OpenCode {found} is the required release")
+    if opencode_setup.is_older(found):
+        return CheckResult("client", WARN, f"OpenCode {found or 'release unknown'} is not the tested {opencode.VERSION}",
+                           remediation=opencode_setup.remedy())
+    return CheckResult("client", PASS, f"OpenCode {found}")
 
 
 def outdated_tools() -> list[CheckResult]:

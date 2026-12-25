@@ -219,19 +219,6 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     if launching or remote_mode:
         if not remote_mode:
-            if argv[:1] in (["-h"], ["--help"]):
-                print("usage: ailocal launch opencode [run 'prompt']")
-                return 0
-            if cmd == "launch" and argv[:1] == ["opencode"]:
-                from . import opencode
-                try:
-                    return opencode.launch_local(argv[1:])
-                except (ValueError, policy.ProfileError) as error:
-                    print(f"ailocal: {error}", file=sys.stderr)
-                    return 1
-                except (OSError, UnicodeError):
-                    print("ailocal: OpenCode or local configuration is unavailable", file=sys.stderr)
-                    return 1
             print("ailocal: no client-only connection is configured", file=sys.stderr)
             return 1
         if {"-h", "--help"}.intersection(argv[:1] if launching else argv):

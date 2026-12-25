@@ -142,7 +142,8 @@ def outdated_tools() -> dict:
              "newer": ("0.100.0", "", cask, None, []),
              "patched": ("0.40.15-ailocal.1", "18631", cask, None, []),
              "daemon down": (None, "", cask, None, []),
-             "another OpenCode": ("0.100.0", "", cask, "1.19.6", ["opencode2"])}
+             "older OpenCode": ("0.100.0", "", cask, "1.19.6", ["ailocal clients opencode"]),
+             "newer OpenCode": ("0.100.0", "", cask, "9.0.0", [])}
     bad = {}
     for label, (version, patched, real, client, want) in cases.items():
         answer = {"return_value": {"version": version}} if version else {"side_effect": S.Unreachable("down")}
@@ -173,7 +174,7 @@ def outdated_tools() -> dict:
                 audit = install.client_audit()
             rows[text] = ([r.remediation for r in audit if "does not load" in r.summary],
                           [r.status for r in audit if "1.19.6" in r.summary])
-        unloaded = (["ailocal clients claude opencode"], [WARN])
+        unloaded = (["ailocal clients claude"], [WARN])
         if list(rows.values()) != [unloaded, unloaded, ([], [WARN])]:
             bad["clients"] = rows
     return bad

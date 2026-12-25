@@ -130,6 +130,3 @@ codex-local() {
 
 # No `--profile ailocal`: that creates an empty profile w/o the config.
 ailocal-code() { code "${1:-.}"; }
-
-# Private OpenCode server; plain opencode remains independently configured.
-opencode-local() { command ailocal launch opencode "$@"; }

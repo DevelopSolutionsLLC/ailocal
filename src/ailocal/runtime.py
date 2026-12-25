@@ -438,9 +438,11 @@ def cmd_start(argv: list[str]) -> int:
         print(f"  LAN API      →  {tls.url(lan)}  (clients trust {tls.trust_note()})\n")
     print("  Clients:  ailocal clients     (Claude Code, Codex, VS Code, OpenCode)")
     print("  Inspect:  ailocal status")
-    # An upgrade of ailocal ends here and changes none of its tools (#234).
+    # An upgrade of ailocal ends here; Ollama is Homebrew's to change (#234).
+    from . import opencode_setup
     from .checks import render
     from .checks.host import outdated_tools
+    opencode_setup.refresh()
     if outdated := outdated_tools():
         step("Supporting tools to upgrade")
         render(outdated)
@@ -573,6 +575,7 @@ def cmd_teardown(argv: list[str]) -> int:
     print("      and their logs under ~/Library/Logs/ailocal")
     print("    • Every intact owned patched Ollama runtime")
     print("    • Generated client presets in ailocal's roots")
+    print("    • The OpenCode that ailocal installed, and its provider in OpenCode's settings")
     print("    • ailocal's lines in ~/.zshrc, its Copilot instruction file and MCP entries,")
     print("      and its VS Code provider group, MCP entries and recommended settings")
     print("    • Docker Desktop settings `ailocal docker apply` changed go back to their")

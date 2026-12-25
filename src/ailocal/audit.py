@@ -76,7 +76,7 @@ COVERAGE_GAPS = [
     "the running Ollama daemon is identified by /api/version; payload integrity is `ailocal check`'s",
     "the Ollama daemon's linked Go modules are audited at module precision: a finding says the "
     "module is linked in, not that its vulnerable code is reached",
-    "model weights, AI clients and MCP packages: no advisory source is queried",
+    "model weights, MCP packages and AI clients other than OpenCode: no advisory source is queried",
     "each running image's interpreter is recorded under `interpreters`, not audited here; "
     "`cadence audit --local` audits it",
     "Go module retractions are not checked",
@@ -337,6 +337,10 @@ def pins(probe: Callable[[], dict] = running) -> list[Pin]:
         out.append(Pin("stdlib", "go", go, where, spec=f"Go {go}", registry=False))
         out += [Pin(mod, "go", ver, where, spec=f"{mod}@v{ver}", registry=False)
                 for mod, ver in deps]
+
+    from . import opencode
+    out.append(Pin("@opencode/cli", "npm", opencode.VERSION, "opencode.VERSION",
+                   spec=f"@opencode/cli@{opencode.VERSION}"))
 
     versions = (policy.data_root() / "integrations" / "local-artifacts"
                 / "vendor" / "VERSIONS.txt")

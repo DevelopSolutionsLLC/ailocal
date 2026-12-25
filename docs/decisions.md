@@ -245,3 +245,17 @@ Accepted 2026-12-24 (#220).
 **Evidence and limits.** `tests/remote-client-fixture.py` runs the real clients against a scripted private-CA gateway while project and saved settings try to redirect them. Dated results are in [maintenance.md](maintenance.md#client-only-compatibility-evidence).
 
 **Rejected.** Installing the full inference stack on a client; storing the server environment or private keys; a new forwarding daemon; a guessed hardware profile; treating a models list as proof of tool support; publishing a local-server audit for a remote gateway; exact client version pins, which refused Claude Code within four days; comparing the gateway's models at every launch, which locked all clients out after a server profile change.
+
+## 026 ailocal installs OpenCode and configures the user's own settings
+
+Accepted 2026-12-24 (#238).
+
+**Context.** `opencode-local` wrapped OpenCode in a temporary profile, refused every version but one, and left the download to the user. Plain OpenCode finds Ollama's models by itself, but not the profile's limits: on a 32 GB Mac the same model loaded with 32,768 tokens there and 163,840 through the proxy (2026-12-24).
+
+**Decision.** A full installation downloads one tested release, checks a pinned SHA-256, and links it beside `ailocal`. It adds an `ailocal` provider to the user's OpenCode settings, with explicit limits and a reference to a private key file. The first change to existing settings needs `ailocal clients opencode`; later changes touch only the provider. An `opencode` from elsewhere is never replaced. This is the one client ailocal installs, because its settings format and version move together.
+
+**Consequences.** Online models are one selection away from local ones, so a session is local by default, not by guarantee; the guide gives the policy that guarantees it. OpenCode's updater is off, so a fix reaches users through an ailocal release. Client-only Macs keep `opencode-local`, which needs a private CA in the client's environment and has no local proxy to configure.
+
+**Rejected.** Homebrew's formula: it follows its own schedule (2.5.1 on 2026-12-24) and would move ahead of the tested version. LiteLLM discovery: it lists every compatibility alias, 18 entries for three models. Marking `ailocal-fast` as OpenCode's small model through `family`: OpenCode also reads that field for model-specific behaviour.
+
+**Revisit if** OpenCode reads limits from Ollama's running configuration, or its settings accept a CA file.

@@ -14,7 +14,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from harness import Suite  # noqa: E402
-from ailocal import cli, mcp, remote, remote_commands, remote_launch  # noqa: E402
+from ailocal import cli, mcp, opencode_setup, remote, remote_commands, remote_launch  # noqa: E402
 
 suite = Suite("CLIENT-ONLY CLI DISPATCH")
 
@@ -74,7 +74,7 @@ def main() -> None:
     with tempfile.TemporaryDirectory(prefix="ailocal-remote-cli-") as box:
         root = Path(box)
         env = {"AILOCAL_STATE": str(root / "state"), "AILOCAL_CLIENTS": str(root / "clients"),
-               "AILOCAL_CONFIG": str(root / "config")}
+               "AILOCAL_CONFIG": str(root / "config"), "AILOCAL_RUNTIMES": str(root / "data/runtimes")}
         output = io.StringIO()
         with patch.dict(os.environ, env), patch.object(remote, "discover_gateway", return_value=models), \
                 patch.object(sys, "stdin", io.StringIO("sk-fixture\n")), \
@@ -107,7 +107,11 @@ def main() -> None:
             suite.check(all(code == 1 for code in blocked) and lock_scope(root),
                         "service commands fail closed here; MCP servers start under a held lifecycle lock")
             checked = cli.main(["check"])
-            configured = cli.main(["clients", "codex", "claude", "opencode"])
+            with patch.object(opencode_setup, "download", side_effect=OSError("offline")) as fetched:
+                configured = cli.main(["clients", "codex", "claude", "opencode"])
+            configured += fetched.call_count != 1
+            (kept := opencode_setup.binary()).parent.mkdir(parents=True)
+            kept.touch()
             wrappers = root / "clients/remote/bin"
             made = all((wrappers / f"{n}-local").is_file() for n in ("codex", "claude", "opencode"))
             owned = ownership(wrappers)
@@ -124,13 +128,14 @@ def main() -> None:
             marker.write_bytes(record)
             marker.chmod(0o600)
             removed = cli.main(["teardown"])
-            unusable += [cli.main(["launch", "opencode"]), "ACTIVE_PROFILE_MISSING" in output.getvalue()]
+            unusable += [cli.main(["launch", "opencode"]), "no client-only connection" in output.getvalue(),
+                         kept.exists()]
             broken = broken_teardown(root)
             suite.check(removed == 0 and not marker.parent.exists() and (wrappers / "opencode-local").is_file()
                         and not (wrappers / "codex-local").exists() and not (wrappers / "claude-local").exists()
-                        and all(broken.values()) and unusable == [1, True, 1, True],
+                        and all(broken.values()) and unusable == [1, True, 1, True, False],
                         "teardown clears the credential even without a readable record, and keeps edits; a missing "
-                        "record or profile is named, not a traceback", f"{broken} {unusable}")
+                        "record is named, not a traceback", f"{broken} {unusable}")
         if "sk-fixture" in output.getvalue():
             raise AssertionError("fixture credential was printed")
     sys.exit(suite.report())

@@ -76,10 +76,6 @@ def environment() -> None:
     if 'arg:mcp_servers.agent.env.LOCAL_AGENT_CALLER="local"' not in codex.stdout \
             or not codex.stdout.rstrip().endswith("arg:x"):
         bad["codex args"] = codex.stdout[-300:]
-    opencode = _zsh("opencode-local run 'hello world'", env)
-    if opencode.returncode or not opencode.stdout.rstrip().endswith(
-            "arg:launch\narg:opencode\narg:run\narg:hello world"):
-        bad["opencode args"] = opencode.stdout[-200:]
     verified = _zsh("claude-local", env | {"AILOCAL_PRIMARY_ALIAS_OVERRIDE": "ailocal-primary"})
     if verified.returncode:
         bad["alias validation"] = verified.stderr

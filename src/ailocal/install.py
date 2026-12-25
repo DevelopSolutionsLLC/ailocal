@@ -1144,13 +1144,14 @@ def client_audit() -> list:
     from . import clients as _clients
     from .checks import CheckResult, SKIP, WARN, passed
     from .checks.host import check_opencode_release
+    from . import opencode_setup
 
     out: list = []
     # deployed_client_root, not config_root: equal only by default.
     cfg = policy.deployed_client_root()
     probes = {"claude": cfg / "claude" / ".claude.json",
               "codex": cfg / "codex" / "config.toml",
-              "opencode": cfg / "configure.zsh",
+              "opencode": opencode_setup.settings_path(),
               "vscode": None}  # VS Code's own state is read below instead
     # Never-opened VS Code: one row, decided before the probe, since
     # `code --list-extensions` creates the user directory.
@@ -1180,14 +1181,10 @@ def client_audit() -> list:
                 None if group else "run ailocal clients vscode first",
                 VSCODE_KEY_STEPS if group else "ailocal clients vscode"))
         elif name == "opencode":
-            try:
-                configured = probe is not None and "opencode-local()" in probe.read_text(encoding="utf-8")
-            except OSError:
-                configured = False
             release = check_opencode_release()
             if release.status is WARN:
                 out.append(release)
-            elif configured:
+            elif opencode_setup.configured():
                 out.append(passed("client", f"{label:14} configured"))
             else:
                 out.append(CheckResult("client", WARN, f"{label:14} installed but not configured",
@@ -1200,7 +1197,7 @@ def client_audit() -> list:
                                    str(probe), f"ailocal clients {name}"))
 
     # `install --yes` leaves ~/.zshrc alone by design, so this is no warning.
-    shell = [name for name in ("claude", "codex", "opencode") if _clients.present(name)]
+    shell = [name for name in ("claude", "codex") if _clients.present(name)]
     if shell and not _clients.shell_sourced():
         out.append(CheckResult("client", SKIP, "~/.zshrc does not load " + ", ".join(f"{n}-local" for n in shell),
                                remediation="ailocal clients " + " ".join(shell)))
@@ -1489,13 +1486,15 @@ def cmd_install(argv: list[str]) -> int:
         step("Model installation needs attention")
         return 1
 
-    # --yes never edits user roots (~/.zshrc, VS Code); it provisions only
-    # ailocal's own claude-local/codex-local roots and their agent MCP.
-    from . import clients
+    # --yes never edits existing user files (~/.zshrc, VS Code, OpenCode's
+    # settings); it provisions ailocal's own roots and their agent MCP.
+    from . import clients, opencode_setup
+    step("OpenCode")
+    opencode_setup.setup(adopt=False)
     step("Client configs (optional)")
     detected = [n for n in clients.TARGETS if clients.present(n)]
     print("  Supported clients are optional consumers of the proxy — ailocal")
-    print("  serves all three and requires none.")
+    print("  serves all of them and requires none.")
     for name in clients.TARGETS:
         label = clients.CLIENTS[name][0]
         print(f"    {'✓' if name in detected else '✗'} {label:14}"
@@ -1512,7 +1511,7 @@ def cmd_install(argv: list[str]) -> int:
             step("Agent MCP registration needs attention")
             return 1
         ok(f"Detected {', '.join(detected)} — ailocal-owned roots provisioned; "
-           "~/.zshrc and VS Code are not configured under --yes. "
+           "~/.zshrc, VS Code and existing OpenCode settings are not changed under --yes. "
            "Run: ailocal clients")
     else:
         print("\n  ⚠ Configuring backs up, then rewrites/merges existing client configs.")
