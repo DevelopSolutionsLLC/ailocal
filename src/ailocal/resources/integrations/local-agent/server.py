@@ -129,7 +129,7 @@ def _child_env(agent: str, mode: str = 'text') -> dict[str, str]:
 MODES = ('text', 'research', 'edit', 'full')
 
 #: Per-mode rows that build argv, settings and reported capabilities.
-#: Edit: a cwd allow rule + Bash sandbox (2.1.308 forces default permission
+#: Edit: allow rules + Bash sandbox (2.1.308 forces default permission
 #: mode under the scrub); `--setting-sources user` skips project .mcp.json and
 #: hooks; auto memory off (its path was mistaken for cwd). See
 #: code.claude.com/docs/en/permission-modes, /en/sandboxing.
@@ -238,7 +238,9 @@ def _claude_argv(prompt: str, model: str, mode: str, resume: str | None, session
         # Allow rules must match path and target, so name a symlinked cwd both
         # ways (/en/permissions#symlinks); `//` anchors an absolute path.
         roots = dict.fromkeys((os.path.abspath(cwd), os.path.realpath(cwd)))
-        argv += ['--allowedTools', *(f'Edit(/{root}/**)' for root in roots)]
+        # The scrub turns sandbox auto-allow off, so a headless run would deny
+        # every command. The sandbox confines Bash; it cannot be left.
+        argv += ['--allowedTools', 'Bash', *(f'Edit(/{root}/**)' for root in roots)]
     if mode in CLAUDE_DENIED_TOOLS:
         argv += ['--disallowedTools', ','.join(CLAUDE_DENIED_TOOLS[mode])]
     return argv
@@ -311,7 +313,7 @@ def capabilities(agent: str, mode: str) -> dict[str, Any]:
                    'off': 'off'}[plan['sandbox']]
         permission = plan['permission_mode'] or 'default (headless denies prompts)'
         if plan.get('allow_edits'):
-            permission += '; file edits allowed under the working directory'
+            permission += '; file edits allowed under the working directory, sandboxed Bash allowed'
         elif plan['mcp'] == 'research':
             permission += '; research search allowed'
         return {'built_in_tools': tools, 'mcp_servers': servers, 'hooks': hooks,
