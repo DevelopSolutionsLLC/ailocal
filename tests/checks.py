@@ -200,7 +200,7 @@ def managed_ollama() -> None:
         for label, (selected, program, running) in cases.items():
             plist.unlink(missing_ok=True)
             if selected:
-                held = {k: v for k, v in install._ollama_env().items() if label != "settings of an older release" or k != "OLLAMA_NO_CLOUD"} | {"OLLAMA_NUM_PARALLEL": "2"}
+                held = {k: v for k, v in install._ollama_env().items() if label != "settings of an older release" or k != "OLLAMA_NO_CLOUD"} | {"OLLAMA_NUM_PARALLEL": "2", "OLLAMA_MODELS": "/other"}
                 plist.write_bytes(plistlib.dumps({"ProgramArguments": program, "EnvironmentVariables": held}))
             if label == "dangling cask symlink":
                 real.unlink()

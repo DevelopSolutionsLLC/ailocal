@@ -391,8 +391,9 @@ def check_managed_ollama_runtime() -> CheckResult:
         return CheckResult("ollama-service", FAIL,
                            f"com.ailocal.ollama runs {program[:1] or 'nothing'}, not {binary}",
                            remediation=fix)
-    # The operator may override parallelism, so its value is not compared.
-    stale = [k for k, v in OLLAMA_ENV.items() if k != "OLLAMA_NUM_PARALLEL" and held.get(k) != v]
+    # The operator may choose these two, and this shell may not hold the choice.
+    chosen = ("OLLAMA_NUM_PARALLEL", "OLLAMA_MODELS")
+    stale = [k for k, v in OLLAMA_ENV.items() if k not in chosen and held.get(k) != v]
     if stale:
         return CheckResult("ollama-service", FAIL,
                            f"com.ailocal.ollama runs with old settings: {', '.join(stale)}", remediation=fix)

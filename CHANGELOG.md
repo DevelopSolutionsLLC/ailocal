@@ -7,7 +7,7 @@ Release policy and the meaning of each bump: [docs/maintenance.md](docs/maintena
 ### Security
 
 - `delegate` runs `ailocal-primary` when no model is named (#249). It ran `ailocal-cyber`, the unrestricted model, in every mode.
-- A delegated agent below `full` mode no longer inherits GitHub variables, tokens included (#249).
+- A delegated agent below `full` mode no longer inherits GitHub, AWS, Azure or Google variables, credentials included (#249).
 - `claude-local` and delegated Claude send no telemetry or version checks (#249), and Ollama refuses cloud models. Run `ailocal install` after the upgrade: it rewrites Ollama's settings, which `ailocal start` does not, and `ailocal check` fails until then.
 
 ### Fixed
