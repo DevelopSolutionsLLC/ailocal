@@ -377,13 +377,13 @@ def check_managed_ollama_runtime() -> CheckResult:
     `ailocal start` after an upgrade does not rewrite the agent's settings.
     """
     import plistlib
-    from ..install import _ollama_env
+    from ..install import OLLAMA_ENV
     fix = "ailocal install"
     try:
         with MANAGED_OLLAMA.open("rb") as stream:
             agent = plistlib.load(stream)
         program, held = agent.get("ProgramArguments") or [], agent.get("EnvironmentVariables") or {}
-        binary, wanted = policy.ollama_binary(), _ollama_env()
+        binary = policy.ollama_binary()
     except (OSError, ValueError, SystemExit) as error:
         return CheckResult("ollama-service", FAIL, f"managed Ollama service unreadable ({error})",
                            remediation=fix)
@@ -391,7 +391,8 @@ def check_managed_ollama_runtime() -> CheckResult:
         return CheckResult("ollama-service", FAIL,
                            f"com.ailocal.ollama runs {program[:1] or 'nothing'}, not {binary}",
                            remediation=fix)
-    stale = sorted(name for name in held.keys() | wanted.keys() if held.get(name) != wanted.get(name))
+    # The operator may override parallelism, so its value is not compared.
+    stale = [k for k, v in OLLAMA_ENV.items() if k != "OLLAMA_NUM_PARALLEL" and held.get(k) != v]
     if stale:
         return CheckResult("ollama-service", FAIL,
                            f"com.ailocal.ollama runs with old settings: {', '.join(stale)}", remediation=fix)

@@ -99,7 +99,7 @@ class Contract(unittest.TestCase):
                   'OPENAI_ORG_ID': 'org', 'CODEX_API_KEY': 'k', 'CLAUDECODE': '1', 'CLAUDE_CODE_SESSION_ID': 'h',
                   'CLAUDE_PROJECT_DIR': '/hosted/repo'}
         operator = {'SSH_AUTH_SOCK': '/agent', 'GH_TOKEN': 'g', 'GITHUB_TOKEN': 'g', 'GH_ENTERPRISE_TOKEN': 'g',
-                    'HOMEBREW_GITHUB_API_TOKEN': 'g', 'GITHUB_PAT': 'g'}
+                    'HOMEBREW_GITHUB_API_TOKEN': 'g', 'GITHUB_PAT': 'g', 'MY_GH_TOKEN': 'g', 'GITHUB_APP_PRIVATE_KEY': 'g'}
         local = {'LOCAL_AGENT_BASE_URL': 'http://127.0.0.1:4000', 'LOCAL_AGENT_KEY': 'local', 'LOCAL_AGENT_CLAUDE_HOME': '/local/claude',
                  'CLAUDE_CONFIG_DIR': '/hosted/root', 'PATH': '/usr/bin'}
         with patch.dict(os.environ, leaked | operator | local, clear=True):

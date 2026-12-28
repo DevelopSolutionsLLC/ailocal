@@ -59,8 +59,9 @@ BINDING_VERSION = 1
 #: parent's CLAUDE_* session state, and its SSH agent.
 _HOSTED_PREFIXES = ('ANTHROPIC_', 'CLAUDE_', 'OPENAI_', 'CODEX_')
 _HOSTED_NAMES = ('AWS_BEARER_TOKEN_BEDROCK', 'CLAUDECODE')
-#: The operator's own SSH and GitHub access; only `full` keeps it.
-_OPERATOR = re.compile(r'SSH_AUTH_SOCK|(GH_|.*GITHUB).*(TOKEN|PAT)')
+#: The operator's own SSH and GitHub access; only `full` keeps it. Every GitHub
+#: name is withheld: a list of credential words missed some.
+_OPERATOR = re.compile(r'SSH_AUTH_SOCK|(.*_)?(GH|GITHUB)_.*')
 DEPTH_VAR = 'LOCAL_AGENT_DEPTH'
 _UUID = re.compile(r'[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-'
                    r'[0-9a-fA-F]{4}-[0-9a-fA-F]{12}')
