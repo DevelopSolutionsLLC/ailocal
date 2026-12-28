@@ -374,12 +374,15 @@ def check_managed_ollama_runtime() -> CheckResult:
     """Check :11434 runs the selected binary via com.ailocal.ollama.
 
     A deleted binary still serves resident models; new loads then fail.
+    `ailocal start` after an upgrade does not rewrite the agent's settings.
     """
     import plistlib
+    from ..install import OLLAMA_ENV
     fix = "ailocal install"
     try:
         with MANAGED_OLLAMA.open("rb") as stream:
-            program = plistlib.load(stream).get("ProgramArguments") or []
+            agent = plistlib.load(stream)
+        program, held = agent.get("ProgramArguments") or [], agent.get("EnvironmentVariables") or {}
         binary = policy.ollama_binary()
     except (OSError, ValueError, SystemExit) as error:
         return CheckResult("ollama-service", FAIL, f"managed Ollama service unreadable ({error})",
@@ -388,6 +391,11 @@ def check_managed_ollama_runtime() -> CheckResult:
         return CheckResult("ollama-service", FAIL,
                            f"com.ailocal.ollama runs {program[:1] or 'nothing'}, not {binary}",
                            remediation=fix)
+    # The operator may override parallelism, so its value is not compared.
+    stale = [k for k, v in OLLAMA_ENV.items() if k != "OLLAMA_NUM_PARALLEL" and held.get(k) != v]
+    if stale:
+        return CheckResult("ollama-service", FAIL,
+                           f"com.ailocal.ollama runs with old settings: {', '.join(stale)}", remediation=fix)
     if not pathlib.Path(binary).is_file():
         return CheckResult("ollama-service", FAIL, f"{binary} does not exist", remediation=fix)
     running, want = _listener_executable(), os.path.realpath(binary)

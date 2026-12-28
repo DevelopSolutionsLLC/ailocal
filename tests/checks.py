@@ -194,12 +194,14 @@ def managed_ollama() -> None:
                  "daemon runs another executable": (str(link), [str(link), "serve"], app),
                  "no listener": (str(link), [str(link), "serve"], ""),
                  "dangling cask symlink": (str(link), [str(link), "serve"], str(real)),
+                 "settings of an older release": (str(link), [str(link), "serve"], str(real)),
                  "selected binary on 11434": (str(link), [str(link), "serve"], str(real))}
         got = {}
         for label, (selected, program, running) in cases.items():
             plist.unlink(missing_ok=True)
             if selected:
-                plist.write_bytes(plistlib.dumps({"ProgramArguments": program}))
+                held = {k: v for k, v in install._ollama_env().items() if label != "settings of an older release" or k != "OLLAMA_NO_CLOUD"} | {"OLLAMA_NUM_PARALLEL": "2"}
+                plist.write_bytes(plistlib.dumps({"ProgramArguments": program, "EnvironmentVariables": held}))
             if label == "dangling cask symlink":
                 real.unlink()
             elif not real.exists():

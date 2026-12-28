@@ -47,7 +47,7 @@ def agent_environment() -> dict:
                     environment.user_file(), environment.generated_file())]),
                 # Research mode starts this server as claude-local does.
                 'LOCAL_AGENT_RESEARCH_MCP': json.dumps(registration()),
-                'LOCAL_AGENT_DEFAULT_MODEL': 'ailocal-cyber',
+                'LOCAL_AGENT_DEFAULT_MODEL': 'ailocal-primary',
                 'LOCAL_AGENT_STATE': str(policy.state_root() / 'local-agent')})
     return env
 

@@ -36,7 +36,7 @@ if TYPE_CHECKING:  # anyio loads lazily, inside the MCP runtime only
 log = logging.getLogger('local-agent')
 
 AGENTS = ('claude', 'codex')
-DEFAULT_MODEL = os.environ.get('LOCAL_AGENT_DEFAULT_MODEL', 'ailocal-cyber')
+DEFAULT_MODEL = os.environ.get('LOCAL_AGENT_DEFAULT_MODEL', 'ailocal-primary')
 #: Enabled in the policy view but not an agent: fill-in-the-middle completion.
 NOT_DELEGABLE = ('ailocal-completion',)
 MAX_OUTPUT_CHARS = 60000
@@ -58,7 +58,10 @@ BINDING_VERSION = 1
 #: AUTH_TOKEN outrank API_KEY, code.claude.com/docs/en/authentication), the
 #: parent's CLAUDE_* session state, and its SSH agent.
 _HOSTED_PREFIXES = ('ANTHROPIC_', 'CLAUDE_', 'OPENAI_', 'CODEX_')
-_HOSTED_NAMES = ('AWS_BEARER_TOKEN_BEDROCK', 'CLAUDECODE', 'SSH_AUTH_SOCK')
+_HOSTED_NAMES = ('AWS_BEARER_TOKEN_BEDROCK', 'CLAUDECODE')
+#: The operator's own SSH and GitHub access; only `full` keeps it. Every GitHub
+#: name is withheld: a list of credential words missed some.
+_OPERATOR = re.compile(r'SSH_AUTH_SOCK|(.*_)?(GH|GITHUB)_.*')
 DEPTH_VAR = 'LOCAL_AGENT_DEPTH'
 _UUID = re.compile(r'[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-'
                    r'[0-9a-fA-F]{4}-[0-9a-fA-F]{12}')
@@ -93,12 +96,12 @@ def configure_logging(state: Path) -> None:
 def _child_env(agent: str, mode: str = 'text') -> dict[str, str]:
     """Return a child env aimed at the loopback proxy and its isolated root.
 
-    Hosted routing and session vars are dropped; only full keeps SSH_AUTH_SOCK.
+    Hosted routing and session vars are dropped; only full keeps SSH and GitHub.
     """
     # LOCAL_AGENT_KEY: a name no CLI scrubs; the child gets only its own cred.
-    withheld = _HOSTED_NAMES if mode != 'full' else tuple(n for n in _HOSTED_NAMES if n != 'SSH_AUTH_SOCK')
     env = {k: v for k, v in os.environ.items()
-           if not k.startswith(_HOSTED_PREFIXES + ('LOCAL_AGENT_',)) and k not in withheld}
+           if not k.startswith(_HOSTED_PREFIXES + ('LOCAL_AGENT_',)) and k not in _HOSTED_NAMES
+           and (mode == 'full' or not _OPERATOR.fullmatch(k))}
     env[DEPTH_VAR] = '1'
     base, key = os.environ.get('LOCAL_AGENT_BASE_URL'), os.environ.get('LOCAL_AGENT_KEY')
     if not base or not key:
@@ -937,8 +940,8 @@ def build_mcp() -> Any:
         'relevant code, exact acceptance criteria and the actual failure from a test when repairing. '
         'Do not treat guidance or a small perfect score as a guarantee of correctness. '
         'This server delegates a task to a local ailocal agent and returns its '
-        'text. Prefer it when a prompt should be answered by a local model such '
-        'as ailocal-cyber rather than by you. Use the weakest mode that does the task: '
+        'text. Prefer it when a prompt should be answered by a local model rather '
+        'than by you. Use the weakest mode that does the task: '
         'text by default, research when Claude must search the web or read files in cwd, '
         'edit with the working directory as cwd when it must edit files or run commands, '
         'full only when it needs access a sandbox blocks (docker, git over SSH, package '
