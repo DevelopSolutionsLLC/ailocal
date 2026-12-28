@@ -619,11 +619,13 @@ def _write_agent(label: str, program: list[str], *, keep_alive: bool = False,
     return path
 
 
-#: Restart com.ailocal.ollama after a cask upgrade (#76). WatchPaths races
-#: (launchd.plist(5)): wait for the binaries, restart only on a changed
-#: target, rerun every 5 min. AILOCAL_LSOF/AILOCAL_LAUNCHCTL: tests only.
+#: Restart com.ailocal.ollama after a cask upgrade (#76) or a freeze (#253).
+#: WatchPaths races (launchd.plist(5)): wait for the binaries, rerun every
+#: 5 min. Only timeouts (curl exit 28) count as frozen; SIGQUIT saves a
+#: goroutine dump in the error log. The AILOCAL_* overrides are for tests.
 OLLAMA_WATCH = """\
 bin=$1 lsof=${AILOCAL_LSOF:-/usr/sbin/lsof} launchctl=${AILOCAL_LAUNCHCTL:-/bin/launchctl}
+curl=${AILOCAL_CURL:-/usr/bin/curl} job="gui/$(id -u)/com.ailocal.ollama"
 for _ in 1 2 3 4 5 6 7 8 9 10 11 12; do
   want=$(readlink "$bin") || exit 0
   case $want in /*) ;; *) want=$(dirname "$bin")/$want ;; esac
@@ -634,9 +636,20 @@ done
 pid=$("$lsof" -nP -tiTCP:11434 -sTCP:LISTEN | head -n 1)
 [ -n "$pid" ] || exit 0
 running=$("$lsof" -p "$pid" -a -d txt -Fn | sed -n 's/^n//p' | head -n 1)
-[ "$running" = "$want" ] && exit 0
-echo "restarting com.ailocal.ollama: $running -> $want"
-exec "$launchctl" kickstart -k "gui/$(id -u)/com.ailocal.ollama"
+if [ "$running" != "$want" ]; then
+  echo "restarting com.ailocal.ollama: $running -> $want"
+  exec "$launchctl" kickstart -k "$job"
+fi
+"$launchctl" print "$job" | grep -q "[[:space:]]pid = $pid\\$" || exit 0
+for _ in 1 2 3; do
+  "$curl" -s -o /dev/null -m 10 http://127.0.0.1:11434/api/version
+  [ $? -eq 28 ] || exit 0
+done
+echo "restarting com.ailocal.ollama: pid $pid answered none of three requests"
+kill -QUIT "$pid"
+sleep 5
+kill -0 "$pid" 2>/dev/null || exit 0
+exec "$launchctl" kickstart -k "$job"
 """
 
 
@@ -646,7 +659,7 @@ def _write_ollama_watch_agent(binary: str) -> None:
     if len(real.parents) > 2 and real.parents[2].name == "Caskroom" and Path(binary).is_symlink():
         _write_agent("com.ailocal.ollama-watch", ["/bin/sh", "-c", OLLAMA_WATCH, "ollama-watch", binary],
                      watch=[str(real.parents[1])], interval=300)
-        ok(f"com.ailocal.ollama-watch restarts the server after an upgrade of {real.parents[1]}")
+        ok(f"com.ailocal.ollama-watch restarts the server after a freeze or an upgrade of {real.parents[1]}")
     elif (path := LA_DIR / "com.ailocal.ollama-watch.plist").exists():
         _bootout("com.ailocal.ollama-watch")
         path.unlink()

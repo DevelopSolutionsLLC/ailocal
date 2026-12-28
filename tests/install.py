@@ -6,8 +6,13 @@ Writes only temp roots; never reaches this machine's Docker or Ollama.
 import contextlib
 import io
 import json
+import socket
+import subprocess
 import sys
 import tempfile
+import threading
+from concurrent.futures import ThreadPoolExecutor
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from types import SimpleNamespace as NS
 from unittest.mock import patch
@@ -96,8 +101,64 @@ def provenance():
           "a corrupt manifest licenses no overwrite", f"survived={survived} retired={retired} corrupt={corrupt}")
 
 
+def watched() -> dict[str, tuple]:
+    """Run the shipped ollama-watch; curl is real and talks to a server that hangs.
+
+    Each case gives (ended by SIGQUIT, kickstarted, requests made, output).
+    """
+    silent = socket.create_server(("127.0.0.1", 0))
+    healthy = ThreadingHTTPServer(("127.0.0.1", 0), BaseHTTPRequestHandler)  # answers 501
+    threading.Thread(target=healthy.serve_forever, daemon=True).start()
+    closed = socket.create_server(("127.0.0.1", 0))
+    refused = closed.getsockname()[1]
+    closed.close()
+
+    def watch(port: int, managed: bool = True, upgraded: bool = False, stubborn: bool = False):
+        with tempfile.TemporaryDirectory() as box:
+            root = Path(box).resolve()
+            # Exit 2 on SIGQUIT, as a Go program does: dying of it shows a macOS crash dialog.
+            action = "signal.SIG_IGN" if stubborn else "lambda *_: os._exit(2)"
+            server = subprocess.Popen([sys.executable, "-c", f"import os, signal, time; signal.signal(signal.SIGQUIT, {action}); "
+                                       "print(1, flush=True); time.sleep(60)"], stdout=subprocess.PIPE)
+            assert server.stdout
+            server.stdout.readline()
+            reaper = threading.Thread(target=server.wait, daemon=True)
+            reaper.start()
+            for name in ("ollama", "llama-server"):
+                (root / name).touch(0o755)
+            (root / "link").symlink_to(root / "ollama")
+            running = root / ("old" if upgraded else "ollama")
+            fakes = {"lsof": f'case "$*" in *-tiTCP*) echo {server.pid};; *) echo "n{running}";; esac',
+                     "launchctl": f'[ "$1" = print ] && printf "\\tpid = {server.pid if managed else 1}\\n" || echo "$*" >> {root}/calls',
+                     "curl": f'echo x >> {root}/asked; exec /usr/bin/curl -s -o /dev/null -m 1 http://127.0.0.1:{port}/',
+                     "sleep": "exec /bin/sleep 1"}
+            for name, body in fakes.items():
+                (root / name).write_text(f"#!/bin/sh\n{body}\n")
+                (root / name).chmod(0o755)
+            env = {"PATH": f"{root}:/usr/bin:/bin", "AILOCAL_LSOF": f"{root}/lsof",
+                   "AILOCAL_LAUNCHCTL": f"{root}/launchctl", "AILOCAL_CURL": f"{root}/curl"}
+            done = subprocess.run(["/bin/sh", "-c", I.OLLAMA_WATCH, "ollama-watch", str(root / "link")],
+                                  env=env, capture_output=True, text=True, timeout=30)
+            quit_ = server.poll() == 2
+            server.kill()
+            reaper.join(5)
+            read = lambda name: (root / name).read_text() if (root / name).exists() else ""  # noqa: E731
+            return quit_, "kickstart -k" in read("calls"), len(read("asked").split()), done.stdout + done.stderr
+
+    hang, ok_port = silent.getsockname()[1], healthy.server_port
+    with ThreadPoolExecutor() as pool:
+        cases = {"frozen": (hang,), "healthy": (ok_port,), "refused": (refused,), "foreign": (hang, False),
+                 "upgraded": (hang, True, True), "stubborn": (hang, True, False, True)}
+        jobs = {name: pool.submit(watch, *args) for name, args in cases.items()}
+        got = {name: job.result() for name, job in jobs.items()}
+    silent.close()
+    healthy.shutdown()
+    healthy.server_close()
+    return got
+
+
 def activation():
-    S.section("Ollama activation")
+    S.section("Ollama activation and freeze watch")
     with tempfile.TemporaryDirectory() as box, po(I, "LA_DIR", Path(box)), po(I, "LOG_DIR", Path(box) / "logs"), \
             po(I, "_bootout"):
         (target := Path(box) / "com.ailocal.ollama.plist").write_bytes(b"previous")
@@ -110,10 +171,15 @@ def activation():
             except RuntimeError as e:
                 err = str(e)
         restored = target.read_bytes() == b"previous"
-    check("last exit code = 78" in err and "private-value" not in err and restored
+    got = watched()
+    wrong = {name: got[name] for name, want in {
+        "frozen": (True, False, 3), "stubborn": (False, True, 3), "healthy": (False, False, 1),
+        "refused": (False, False, 1), "foreign": (False, False, 0), "upgraded": (False, True, 0)}.items() if got[name][:3] != want}
+    check("last exit code = 78" in err and "private-value" not in err and restored and not wrong
           and any(c.args[:2] == ("launchctl", "bootstrap") for c in r.call_args_list),
-          "a failed activation reloads the previous agent and reports launchd state without its environment",
-          f"restored={restored} error={err}")
+          "a failed activation reloads the previous agent and reports launchd state without its environment; "
+          "ollama-watch restarts only a managed server that is frozen or upgraded (#253)",
+          f"restored={restored} error={err} watch={wrong}")
 
 
 def loopback():

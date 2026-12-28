@@ -12,6 +12,7 @@ Release policy and the meaning of each bump: [docs/maintenance.md](docs/maintena
 
 ### Fixed
 
+- A frozen Ollama server restarts by itself (#253). The server can stop answering every request while its process stays alive, so clients hung until someone restarted it. `com.ailocal.ollama-watch` now checks every five minutes that the server answers, and saves a dump of the frozen one in its error log. This needs the Ollama cask, and `ailocal install` once after the upgrade.
 - The search tool starts while the model proxy is down (#249). It waited 30 seconds and exited, although only `answer` uses a model.
 - Keenable web search returns results again (#231). SearXNG moves to 2026.12.20; the earlier build failed on Keenable's current response with a parsing error.
 
