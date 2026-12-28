@@ -59,9 +59,8 @@ BINDING_VERSION = 1
 #: parent's CLAUDE_* session state, and its SSH agent.
 _HOSTED_PREFIXES = ('ANTHROPIC_', 'CLAUDE_', 'OPENAI_', 'CODEX_')
 _HOSTED_NAMES = ('AWS_BEARER_TOKEN_BEDROCK', 'CLAUDECODE')
-#: The operator's own access to other systems; only `full` keeps it.
-_OPERATOR_NAMES = ('SSH_AUTH_SOCK', 'GH_TOKEN', 'GITHUB_TOKEN', 'GH_ENTERPRISE_TOKEN',
-                   'GITHUB_ENTERPRISE_TOKEN', 'GITHUB_PERSONAL_ACCESS_TOKEN')
+#: The operator's own SSH and GitHub access; only `full` keeps it.
+_OPERATOR = re.compile(r'SSH_AUTH_SOCK|(GH_|.*GITHUB).*(TOKEN|PAT)')
 DEPTH_VAR = 'LOCAL_AGENT_DEPTH'
 _UUID = re.compile(r'[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-'
                    r'[0-9a-fA-F]{4}-[0-9a-fA-F]{12}')
@@ -99,9 +98,9 @@ def _child_env(agent: str, mode: str = 'text') -> dict[str, str]:
     Hosted routing and session vars are dropped; only full keeps SSH and GitHub.
     """
     # LOCAL_AGENT_KEY: a name no CLI scrubs; the child gets only its own cred.
-    withheld = _HOSTED_NAMES + (() if mode == 'full' else _OPERATOR_NAMES)
     env = {k: v for k, v in os.environ.items()
-           if not k.startswith(_HOSTED_PREFIXES + ('LOCAL_AGENT_',)) and k not in withheld}
+           if not k.startswith(_HOSTED_PREFIXES + ('LOCAL_AGENT_',)) and k not in _HOSTED_NAMES
+           and (mode == 'full' or not _OPERATOR.fullmatch(k))}
     env[DEPTH_VAR] = '1'
     base, key = os.environ.get('LOCAL_AGENT_BASE_URL'), os.environ.get('LOCAL_AGENT_KEY')
     if not base or not key:
