@@ -59,9 +59,9 @@ BINDING_VERSION = 1
 #: parent's CLAUDE_* session state, and its SSH agent.
 _HOSTED_PREFIXES = ('ANTHROPIC_', 'CLAUDE_', 'OPENAI_', 'CODEX_')
 _HOSTED_NAMES = ('AWS_BEARER_TOKEN_BEDROCK', 'CLAUDECODE')
-#: The operator's own SSH and GitHub access; only `full` keeps it. Every GitHub
-#: name is withheld: a list of credential words missed some.
-_OPERATOR = re.compile(r'SSH_AUTH_SOCK|(.*_)?(GH|GITHUB)_.*')
+#: The operator's SSH, GitHub and cloud access; only `full` keeps it. Whole
+#: families are withheld: a list of credential words missed some.
+_OPERATOR = re.compile(r'SSH_AUTH_SOCK|.*GITHUB.*|(.*_)?GH(E|CR)?_.*|(AWS|AZURE|GOOGLE|GEMINI)_.*', re.IGNORECASE)
 DEPTH_VAR = 'LOCAL_AGENT_DEPTH'
 _UUID = re.compile(r'[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-'
                    r'[0-9a-fA-F]{4}-[0-9a-fA-F]{12}')
@@ -96,7 +96,7 @@ def configure_logging(state: Path) -> None:
 def _child_env(agent: str, mode: str = 'text') -> dict[str, str]:
     """Return a child env aimed at the loopback proxy and its isolated root.
 
-    Hosted routing and session vars are dropped; only full keeps SSH and GitHub.
+    Hosted routing and session vars are dropped; only full keeps the operator's.
     """
     # LOCAL_AGENT_KEY: a name no CLI scrubs; the child gets only its own cred.
     env = {k: v for k, v in os.environ.items()
