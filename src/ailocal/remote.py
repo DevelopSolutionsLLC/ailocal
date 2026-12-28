@@ -356,5 +356,4 @@ def claude_environment(origin: str, key: str, models: dict[str, dict[str, Any]])
             "ANTHROPIC_DEFAULT_OPUS_MODEL": "ailocal-primary", "ANTHROPIC_DEFAULT_SONNET_MODEL": "ailocal-primary",
             "ANTHROPIC_DEFAULT_FABLE_MODEL": "ailocal-primary", "ANTHROPIC_DEFAULT_HAIKU_MODEL": fast,
             "CLAUDE_CODE_MAX_CONTEXT_TOKENS": str(admission), "CLAUDE_CODE_MAX_OUTPUT_TOKENS": str(output),
-            "CLAUDE_CODE_SUBPROCESS_ENV_SCRUB": "1", "CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST": "1",
-            "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1"}
+            "CLAUDE_CODE_SUBPROCESS_ENV_SCRUB": "1", "CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST": "1"}
