@@ -102,7 +102,7 @@ def provenance():
 
 
 def watched() -> dict[str, tuple]:
-    """Run the shipped ollama-watch; curl is real and talks to a server that hangs.
+    """Run the shipped ollama-watch with real curl against a server that hangs.
 
     Each case gives (ended by SIGQUIT, kickstarted, requests made, output).
     """
@@ -116,7 +116,7 @@ def watched() -> dict[str, tuple]:
     def watch(port: int, managed: bool = True, upgraded: bool = False, stubborn: bool = False):
         with tempfile.TemporaryDirectory() as box:
             root = Path(box).resolve()
-            # Exit 2 on SIGQUIT, as a Go program does: dying of it shows a macOS crash dialog.
+            # Exit 2 as Go does: dying of SIGQUIT shows a macOS crash dialog.
             action = "signal.SIG_IGN" if stubborn else "lambda *_: os._exit(2)"
             server = subprocess.Popen([sys.executable, "-c", f"import os, signal, time; signal.signal(signal.SIGQUIT, {action}); "
                                        "print(1, flush=True); time.sleep(60)"], stdout=subprocess.PIPE)
