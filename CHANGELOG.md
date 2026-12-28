@@ -2,6 +2,12 @@
 
 Release policy and the meaning of each bump: [docs/maintenance.md](docs/maintenance.md#releasing).
 
+## v0.19.2 (unreleased, patch)
+
+### Fixed
+
+- A frozen Ollama server restarts by itself (#253). The server can stop answering every request while its process stays alive, so clients hung until someone restarted it. `com.ailocal.ollama-watch` now checks every five minutes that the server answers, and saves a dump of the frozen one in its error log. This needs the Ollama cask, and `ailocal install` once after the upgrade.
+
 ## v0.19.1 (2026-12-28, patch) — private defaults
 
 ### Security
