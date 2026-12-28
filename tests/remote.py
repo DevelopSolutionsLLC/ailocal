@@ -86,7 +86,8 @@ def routing(suite: Suite) -> None:
                 "both clients are routed by arguments that hold no key", f"{arguments} {settings}")
     suite.check(repeated and codex["model_context_window"] == 100
                 and environment["CLAUDE_CODE_MAX_CONTEXT_TOKENS"] == "100"
-                and environment["CLAUDE_CODE_MAX_OUTPUT_TOKENS"] == "20" and environment["API_TIMEOUT_MS"] == "900000",
+                and environment["CLAUDE_CODE_MAX_OUTPUT_TOKENS"] == "20" and environment["API_TIMEOUT_MS"] == "900000"
+                and environment["CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"] == "1",
                 "limits come from the launch default, not from a smaller role")
 
 

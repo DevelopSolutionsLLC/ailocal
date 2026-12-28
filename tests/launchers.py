@@ -63,7 +63,8 @@ def environment() -> None:
               "LOCAL_AGENT_CALLER": "local", "CLAUDE_CODE_DISABLE_1M_CONTEXT": "1",
               "ENABLE_TOOL_SEARCH": "true", "CLAUDE_CODE_DISABLE_WORKFLOWS": "1",
               "API_TIMEOUT_MS": "900000", "CLAUDE_CODE_MAX_CONTEXT_TOKENS": "81920",
-              "CLAUDE_CODE_MAX_OUTPUT_TOKENS": "16384"}
+              "CLAUDE_CODE_MAX_OUTPUT_TOKENS": "16384",
+              "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1"}
     want_x = {"OPENAI_BASE_URL": "http://127.0.0.1:4000/v1", "OPENAI_API_KEY": KEY,
               "CODEX_HOME": f"{config}/ailocal/codex"}
     bad = {k: got_c.get(k) for k, v in want_c.items() if got_c.get(k) != v}

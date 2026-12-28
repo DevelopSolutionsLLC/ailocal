@@ -2,6 +2,18 @@
 
 Release policy and the meaning of each bump: [docs/maintenance.md](docs/maintenance.md#releasing).
 
+## v0.19.1 (unreleased, patch)
+
+### Security
+
+- `delegate` runs `ailocal-primary` when no model is named (#249). It ran `ailocal-cyber`, the unrestricted model, in every mode.
+- A delegated agent below `full` mode no longer inherits GitHub tokens (#249).
+- `claude-local` and delegated Claude send no telemetry or version checks (#249), and Ollama refuses cloud models.
+
+### Fixed
+
+- The search tool starts while the model proxy is down (#249). It waited 30 seconds and exited, although only `answer` uses a model.
+
 ## v0.19.0 (2026-12-25, minor) — OpenCode included
 
 ### Added
