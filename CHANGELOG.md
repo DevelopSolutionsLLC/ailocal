@@ -13,6 +13,7 @@ Release policy and the meaning of each bump: [docs/maintenance.md](docs/maintena
 ### Fixed
 
 - The search tool starts while the model proxy is down (#249). It waited 30 seconds and exited, although only `answer` uses a model.
+- Keenable web search returns results again (#231). SearXNG moves to 2026.12.20; the earlier build failed on Keenable's current response with a parsing error.
 
 ## v0.19.0 (2026-12-25, minor) — OpenCode included
 
