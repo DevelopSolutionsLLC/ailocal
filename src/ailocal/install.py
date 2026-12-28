@@ -50,6 +50,8 @@ OLLAMA_ENV = {
     # runs an unquantized fp16 KV cache.
     "OLLAMA_FLASH_ATTENTION": "1",
     "OLLAMA_KV_CACHE_TYPE": "q8_0",
+    # A `:cloud` model would send prompts to ollama.com under a local name.
+    "OLLAMA_NO_CLOUD": "1",
 }
 
 

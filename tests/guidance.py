@@ -97,20 +97,27 @@ class Contract(unittest.TestCase):
         # Includes what a hosted Claude Code session exports to MCP servers.
         leaked = {'ANTHROPIC_AUTH_TOKEN': 'h', 'CLAUDE_CODE_USE_BEDROCK': '1', 'CLAUDE_CODE_OAUTH_TOKEN': 'x', 'ANTHROPIC_MODEL': 'opus',
                   'OPENAI_ORG_ID': 'org', 'CODEX_API_KEY': 'k', 'CLAUDECODE': '1', 'CLAUDE_CODE_SESSION_ID': 'h',
-                  'CLAUDE_PROJECT_DIR': '/hosted/repo', 'SSH_AUTH_SOCK': '/agent'}
+                  'CLAUDE_PROJECT_DIR': '/hosted/repo'}
+        operator = {'SSH_AUTH_SOCK': '/agent', 'GH_TOKEN': 'g', 'GITHUB_TOKEN': 'g', 'GH_ENTERPRISE_TOKEN': 'g',
+                    'HOMEBREW_GITHUB_API_TOKEN': 'g', 'GITHUB_PAT': 'g', 'MY_GH_TOKEN': 'g', 'GHCR_TOKEN': 'g', 'github_token': 'g',
+                    'AWS_SECRET_ACCESS_KEY': 'a', 'GOOGLE_APPLICATION_CREDENTIALS': '/adc'}
         local = {'LOCAL_AGENT_BASE_URL': 'http://127.0.0.1:4000', 'LOCAL_AGENT_KEY': 'local', 'LOCAL_AGENT_CLAUDE_HOME': '/local/claude',
                  'CLAUDE_CONFIG_DIR': '/hosted/root', 'PATH': '/usr/bin'}
-        with patch.dict(os.environ, leaked | local, clear=True):
-            env = {(a, m): S._child_env(a, m) for a in S.AGENTS for m in ('text', 'full')}
+        with patch.dict(os.environ, leaked | operator | local, clear=True):
+            env = {(a, m): S._child_env(a, m) for a in S.AGENTS for m in ('text', 'research', 'edit', 'full')}
         for (agent, mode), child in env.items():
-            self.assertFalse((set(leaked) - ({'SSH_AUTH_SOCK'} if mode == 'full' else set())) & set(child), (agent, mode))
+            self.assertFalse(set(leaked) & set(child), (agent, mode))
+            self.assertEqual(set(operator) & set(child), set(operator) if mode == 'full' else set(), (agent, mode))
         claude, codex = env['claude', 'text'], env['codex', 'text']
         self.assertEqual((claude['CLAUDE_CONFIG_DIR'], claude['ANTHROPIC_BASE_URL'], claude['ANTHROPIC_API_KEY']),
                          ('/local/claude', 'http://127.0.0.1:4000', 'local'))
         self.assertEqual((codex['OPENAI_BASE_URL'], codex['OPENAI_API_KEY']), ('http://127.0.0.1:4000/v1', 'local'))
         # The launcher names ailocal's key files so restricted modes deny them.
         with patch.object(launcher.runtime, 'env_value', return_value='k'):
-            denied = set(json.loads(launcher.agent_environment()['LOCAL_AGENT_DENY_READ']))
+            launched = launcher.agent_environment()
+        denied = set(json.loads(launched['LOCAL_AGENT_DENY_READ']))
+        self.assertEqual((launched['LOCAL_AGENT_DEFAULT_MODEL'], S.DEFAULT_MODEL), ('ailocal-primary',) * 2)
+        self.assertEqual(json.loads(launched['LOCAL_AGENT_CLAUDE_ENV'])['CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC'], '1')
         self.assertLessEqual({str(environment.user_file()), str(environment.generated_file())}, denied)
 
     def test_codex_worker_cannot_read_a_denied_file(self):

@@ -122,7 +122,9 @@ def main() -> None:
     configure_logging(config.state)
     log.info('local-research starting (answer=%s)', config.enable_answer)
     try:
-        wait_for_backends([('search', config.search_url), ('model', config.model_url)])
+        # Only `answer` calls the model; search must start without the proxy.
+        wait_for_backends([('search', config.search_url)]
+                          + ([('model', config.model_url)] if config.enable_answer else []))
         build_mcp(config).run()
     except SystemExit:
         raise  # already logged with a named reason

@@ -16,6 +16,7 @@ sys.path[:0] = [str(SRC), str(REPO / 'src'), str(REPO / 'tests')]
 
 import brave as B
 import research as R
+import server as RS
 import transport as T
 from ailocal import clients as C, mcp as launcher
 from harness import unittest_main
@@ -129,7 +130,15 @@ class Search(unittest.IsolatedAsyncioTestCase):
         self.server.close()
         await self.server.wait_closed()
 
-    async def test_an_answer_citing_a_source_it_was_not_given_is_refused(self):
+    async def test_only_answer_needs_the_model_and_it_refuses_a_source_it_was_not_given(self):
+        env = {'LOCAL_RESEARCH_SEARCH_URL': 'http://127.0.0.1:1', 'LOCAL_RESEARCH_MODEL_URL': 'http://127.0.0.1:2',
+               'LOCAL_RESEARCH_MODEL': 'm', 'LOCAL_RESEARCH_STATE': '/nonexistent'}
+        for answer, needed in (('0', ['search']), ('1', ['search', 'model'])):
+            with patch.dict(RS.os.environ, env | {'LOCAL_RESEARCH_ENABLE_ANSWER': answer}), \
+                    patch.object(RS, 'configure_logging'), patch.object(RS, 'build_mcp'), \
+                    patch.object(RS, 'wait_for_backends') as wait:
+                RS.main()
+            self.assertEqual([name for name, _ in wait.call_args.args[0]], needed)
         page = AsyncMock(return_value={'text': 'Evidence. ' * 20, 'evidence': 'page_text', 'fetch_status': 'read'})
         with patch.object(self.r, 'page', page):
             self.assertIn('[S1]', (await self.r.answer('What is documented?', DOCS))['answer'])

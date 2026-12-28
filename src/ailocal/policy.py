@@ -216,9 +216,11 @@ def has_local_install(root: Path) -> bool:
 
 
 #: Claude Code settings any LiteLLM gateway needs, whatever its models. The
-#: client's default timeout is shorter than the proxy's 900 s.
+#: client's default timeout is shorter than the proxy's 900 s. Nonessential
+#: traffic is telemetry and version checks, which leave the machine.
 CLAUDE_GATEWAY_ENV = {"CLAUDE_CODE_DISABLE_1M_CONTEXT": "1", "ENABLE_TOOL_SEARCH": "true",
-                      "CLAUDE_CODE_DISABLE_WORKFLOWS": "1", "API_TIMEOUT_MS": "900000"}
+                      "CLAUDE_CODE_DISABLE_WORKFLOWS": "1", "API_TIMEOUT_MS": "900000",
+                      "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1"}
 
 
 def config_root(repo_root: Path | str | None = None) -> Path:
