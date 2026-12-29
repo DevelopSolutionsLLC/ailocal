@@ -186,7 +186,7 @@ def backup(path: Path) -> bool:
     if not path.is_file():
         return False
     dest = path.with_name(f"{path.name}.bak.{datetime.now():%Y%m%d_%H%M%S}")
-    shutil.copyfile(path, dest)
+    shutil.copy(path, dest)  # with its mode: a 0600 original may hold a key
     warn(f"Backed up: {path.name} → {dest.name}")
     olds = sorted(path.parent.glob(f"{path.name}.bak.*"), reverse=True)
     for stale in olds[BACKUP_KEEP:]:

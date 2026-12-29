@@ -12,6 +12,8 @@ Release policy and the meaning of each bump: [docs/maintenance.md](docs/maintena
 ### Fixed
 
 - A frozen Ollama server restarts by itself (#253). The server can stop answering every request while its process stays alive, so clients hung until someone restarted it. `com.ailocal.ollama-watch` now checks every five minutes that the server answers, and saves a dump of the frozen one in its error log. This needs the Ollama cask, and `ailocal install` once after the upgrade.
+- `ailocal check` fails when that watcher is missing or was written by another release, and names `ailocal install` (#258). It compared only the server's own agent.
+- A backup has the same permissions as its original (#258). The copy of a private settings file was readable by other accounts on the Mac.
 
 ## v0.19.1 (2026-12-28, patch) — private defaults
 

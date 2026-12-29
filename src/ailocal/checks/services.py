@@ -377,7 +377,7 @@ def check_managed_ollama_runtime() -> CheckResult:
     `ailocal start` after an upgrade does not rewrite the agent's settings.
     """
     import plistlib
-    from ..install import OLLAMA_ENV
+    from ..install import OLLAMA_ENV, ollama_watch_command
     fix = "ailocal install"
     try:
         with MANAGED_OLLAMA.open("rb") as stream:
@@ -404,6 +404,14 @@ def check_managed_ollama_runtime() -> CheckResult:
         return CheckResult("ollama-service", FAIL,
                            f"the daemon on 11434 runs {running or 'nothing'}, not {want}",
                            remediation=fix)
+    try:
+        with MANAGED_OLLAMA.with_name("com.ailocal.ollama-watch.plist").open("rb") as stream:
+            watcher = plistlib.load(stream).get("ProgramArguments")
+    except (OSError, ValueError):
+        watcher = None
+    if (command := ollama_watch_command(binary)) and watcher != command:
+        return CheckResult("ollama-service", FAIL, "com.ailocal.ollama-watch, which restarts a frozen Ollama, is "
+                           + ("from another release" if watcher else "missing"), remediation=fix)
     return CheckResult("ollama-service", PASS, f"managed Ollama runs {binary} ({want})")
 
 

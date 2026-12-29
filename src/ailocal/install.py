@@ -653,12 +653,19 @@ exec "$launchctl" kickstart -k "$job"
 """
 
 
+def ollama_watch_command(binary: str) -> list[str]:
+    """Return the watcher's command, or [] for a binary that is not a cask link."""
+    real = Path(os.path.realpath(binary))
+    if len(real.parents) > 2 and real.parents[2].name == "Caskroom" and Path(binary).is_symlink():
+        return ["/bin/sh", "-c", OLLAMA_WATCH, "ollama-watch", binary]
+    return []
+
+
 def _write_ollama_watch_agent(binary: str) -> None:
     """Watch the cask's Caskroom; other binaries need no watcher: remove it."""
     real = Path(os.path.realpath(binary))
-    if len(real.parents) > 2 and real.parents[2].name == "Caskroom" and Path(binary).is_symlink():
-        _write_agent("com.ailocal.ollama-watch", ["/bin/sh", "-c", OLLAMA_WATCH, "ollama-watch", binary],
-                     watch=[str(real.parents[1])], interval=300)
+    if command := ollama_watch_command(binary):
+        _write_agent("com.ailocal.ollama-watch", command, watch=[str(real.parents[1])], interval=300)
         ok(f"com.ailocal.ollama-watch restarts the server after a freeze or an upgrade of {real.parents[1]}")
     elif (path := LA_DIR / "com.ailocal.ollama-watch.plist").exists():
         _bootout("com.ailocal.ollama-watch")
