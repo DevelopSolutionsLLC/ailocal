@@ -10,7 +10,7 @@ When the selected model ID begins with `ailocal-`, inference runs locally throug
 |---|---|
 | `primary` | design, coding, review and debugging; the tier's thinking mode |
 | `fast` | the primary with thinking off, where the tier declares it; otherwise it resolves to `primary` |
-| `cyber` | unrestricted coding and security research; verify every result |
+| `cyber` | unrestricted coding and security research; verify every result. It follows instructions hidden in files: use it only on text you trust |
 | `completion` | inline completion (FIM) |
 
 The active profile and the generated capability catalog are authoritative for which capabilities exist, what backs them and their context limits.

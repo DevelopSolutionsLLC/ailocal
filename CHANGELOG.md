@@ -4,6 +4,11 @@ Release policy and the meaning of each bump: [docs/maintenance.md](docs/maintena
 
 ## v0.19.2 (unreleased, patch)
 
+### Security
+
+- A delegated worker below `full` mode can no longer read the home folder outside its project (#257). Git's settings and installed toolchains stay readable. Earlier versions denied two key files and left SSH keys and other programs' credentials readable.
+- Codex workers below `full` lose the `research` search server, and `cwd` can no longer be the home folder (#257). Restart open Claude and Codex sessions after the upgrade: each keeps the helper it started with.
+
 ### Fixed
 
 - A frozen Ollama server restarts by itself (#253). The server can stop answering every request while its process stays alive, so clients hung until someone restarted it. `com.ailocal.ollama-watch` now checks every five minutes that the server answers, and saves a dump of the frozen one in its error log. This needs the Ollama cask, and `ailocal install` once after the upgrade.

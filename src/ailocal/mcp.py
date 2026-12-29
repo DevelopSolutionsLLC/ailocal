@@ -8,7 +8,7 @@ from pathlib import Path
 import sys
 from urllib.parse import urlsplit
 
-from . import environment, policy, runtime
+from . import environment, opencode_setup, policy, runtime, tls
 
 
 def registration() -> dict:
@@ -44,7 +44,8 @@ def agent_environment() -> dict:
                 'LOCAL_AGENT_CLAUDE_ENV': json.dumps(claude_launch_environment()),
                 # Files holding the proxy key, else readable in the sandbox.
                 'LOCAL_AGENT_DENY_READ': json.dumps([str(p) for p in (
-                    environment.user_file(), environment.generated_file())]),
+                    environment.user_file(), environment.generated_file(), opencode_setup.key_path(),
+                    tls.ca_key(), tls.server_key())]),
                 # Research mode starts this server as claude-local does.
                 'LOCAL_AGENT_RESEARCH_MCP': json.dumps(registration()),
                 'LOCAL_AGENT_DEFAULT_MODEL': 'ailocal-primary',
