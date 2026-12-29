@@ -19,6 +19,15 @@ from .primitives import Unreachable
 from .primitives import fetch as http_fetch
 
 
+def loaded() -> set[str]:
+    """Return the names of the models Ollama holds in memory now."""
+    try:
+        _, raw = http_fetch(f"{policy.ollama_url().rstrip('/')}/api/ps")
+        return {entry["name"] for entry in json.loads(raw)["models"]}
+    except (OSError, ValueError, KeyError, TypeError):
+        return set()
+
+
 def verify_load(model: str) -> bool:
     """Exercise the native loader without generating tokens or testing quality.
 

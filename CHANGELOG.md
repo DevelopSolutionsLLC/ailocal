@@ -14,6 +14,10 @@ Release policy and the meaning of each bump: [docs/maintenance.md](docs/maintena
 - A frozen Ollama server restarts by itself (#253). The server can stop answering every request while its process stays alive, so clients hung until someone restarted it. `com.ailocal.ollama-watch` now checks every five minutes that the server answers, and saves a dump of the frozen one in its error log. This needs the Ollama cask, and `ailocal install` once after the upgrade.
 - `ailocal check` fails when that watcher is missing or was written by another release, and names `ailocal install` (#258). It compared only the server's own agent.
 - A backup has the same permissions as its original (#258). The copy of a private settings file was readable by other accounts on the Mac.
+- `ailocal install` leaves a model that Ollama holds in memory alone (#260). It loaded every installed model again with a small context, which dropped the model another session was using.
+- `ailocal start` exits 1 when the proxy or the TLS sidecar does not answer (#260). It said "ailocal is running" and exited 0.
+- `delegate` allows 1,800 seconds by default (#260). It stopped after 600, less than one slow request may take. After a timeout it says that edits already made stay in the project.
+- `ollama-watch` restarts Ollama after a minute without an answer, not half a minute (#260), and neither it nor `ailocal check` can be blocked by a network volume that stopped answering. `ailocal check` fails when the watcher is installed but not loaded.
 
 ## v0.19.1 (2026-12-28, patch) — private defaults
 

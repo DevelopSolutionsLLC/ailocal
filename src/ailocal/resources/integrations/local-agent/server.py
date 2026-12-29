@@ -63,6 +63,8 @@ _HOSTED_NAMES = ('AWS_BEARER_TOKEN_BEDROCK', 'CLAUDECODE')
 #: families are withheld: a list of credential words missed some.
 _OPERATOR = re.compile(r'SSH_AUTH_SOCK|.*GITHUB.*|(.*_)?GH(E|CR)?_.*|(AWS|AZURE|GOOGLE|GEMINI)_.*', re.IGNORECASE)
 DEPTH_VAR = 'LOCAL_AGENT_DEPTH'
+#: Seconds. One request may take 900 s in the client and in the proxy.
+DEFAULT_TIMEOUT = 1800
 _UUID = re.compile(r'[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-'
                    r'[0-9a-fA-F]{4}-[0-9a-fA-F]{12}')
 
@@ -1005,7 +1007,7 @@ def build_mcp() -> Any:
     async def delegate(prompt: str, agent: str | None = None, model: str | None = None,
                        mode: str | None = None, tools: bool | None = None,
                        cwd: str | None = None, resume: str | None = None,
-                       timeout: int = 600, image_paths: list[str] | None = None) -> dict[str, Any]:
+                       timeout: int = DEFAULT_TIMEOUT, image_paths: list[str] | None = None) -> dict[str, Any]:
         import anyio
         try:
             if agent is not None and agent not in AGENTS:
@@ -1071,7 +1073,9 @@ def build_mcp() -> Any:
         except DelegateError as error:
             raise ToolError(str(error)) from None
         except TimeoutError:
-            raise ToolError(f'DELEGATE_TIMEOUT: no reply within {timeout}s') from None
+            raise ToolError(f'DELEGATE_TIMEOUT: no reply within {timeout}s; the run was stopped'
+                            + ('. Edits it made stay in cwd: read the diff before a retry'
+                               if mode in ('edit', 'full') else '')) from None
         except Exception:
             raise ToolError('DELEGATE_FAILED: check local agent runtime and retry') from None
 

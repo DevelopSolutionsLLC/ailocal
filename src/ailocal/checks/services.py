@@ -349,9 +349,15 @@ MANAGED_OLLAMA = pathlib.Path.home() / "Library/LaunchAgents/com.ailocal.ollama.
 def ollama_listener_pid(timeout: float | None = INSPECT_TIMEOUT) -> str:
     """Return the pid listening on :11434, or "" if none."""
     from ailocal.primitives import command_output
-    pids = command_output("lsof", "-nP", "-tiTCP:11434", "-sTCP:LISTEN",
+    pids = command_output("lsof", "-b", "-w", "-nP", "-tiTCP:11434", "-sTCP:LISTEN",
                           timeout=timeout).split()
     return pids[0] if pids else ""
+
+
+def _agent_loaded(label: str) -> bool:
+    """Report whether launchd holds this user's agent `label`."""
+    from ailocal.primitives import command_output
+    return bool(command_output("launchctl", "print", f"gui/{os.getuid()}/{label}", timeout=INSPECT_TIMEOUT))
 
 
 def _listener_executable() -> str:
@@ -363,7 +369,7 @@ def _listener_executable() -> str:
     if not pid:
         return ""
     try:
-        out = subprocess.run(["lsof", "-p", pid, "-a", "-d", "txt", "-Fn"], capture_output=True,
+        out = subprocess.run(["lsof", "-b", "-w", "-p", pid, "-a", "-d", "txt", "-Fn"], capture_output=True,
                              text=True, timeout=INSPECT_TIMEOUT).stdout
     except (OSError, subprocess.SubprocessError):
         return ""
@@ -412,6 +418,9 @@ def check_managed_ollama_runtime() -> CheckResult:
     if (command := ollama_watch_command(binary)) and watcher != command:
         return CheckResult("ollama-service", FAIL, "com.ailocal.ollama-watch, which restarts a frozen Ollama, is "
                            + ("from another release" if watcher else "missing"), remediation=fix)
+    if command and not _agent_loaded("com.ailocal.ollama-watch"):
+        return CheckResult("ollama-service", FAIL, "com.ailocal.ollama-watch, which restarts a frozen Ollama, is "
+                           "installed but not loaded", remediation=fix)
     return CheckResult("ollama-service", PASS, f"managed Ollama runs {binary} ({want})")
 
 

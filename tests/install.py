@@ -70,8 +70,41 @@ def native_gguf():
             with daemon(modelfile), quiet():
                 got[label] = bool(M.install(tag, recipe)) and bool(M.current(tag, recipe))
     want = {label: label.startswith("reviewed") for label in cases}
-    check(got == want, "only an alias whose weights, head and projector match the reviewed digests installs",
-          repr({k: v for k, v in got.items() if v != want[k]}))
+    loads = checked_models()
+    check(got == want and loads == {"busy reported": (0, ["idle:1b"]), "server silent": (0, ["busy:1b", "idle:1b"])},
+          "only an alias whose weights, head and projector match the reviewed digests installs; install loads each "
+          "installed model to check it, except one that Ollama holds in memory (#260)",
+          repr(({k: v for k, v in got.items() if v != want[k]}, loads)))
+
+
+def checked_models():
+    """Return which installed models install loads to check them."""
+    roles = {name: {"model": f"{name}:1b"} for name in ("busy", "idle")}
+    replies = {"busy reported": {"return_value": (200, b'{"models": [{"name": "busy:1b"}]}')},
+               "server silent": {"side_effect": OSError("down")}}
+    got = {}
+    for label, reply in replies.items():
+        with po(I.policy, "ollama_binary", return_value="ollama"), po(I, "command_output", return_value="listed"), \
+                po(I.policy, "effective_summary", return_value={"roles": roles}), po(M, "http_fetch", **reply), \
+                po(I, "_installed_models", return_value={"busy:1b": 1.0, "idle:1b": 1.0}), \
+                po(M, "verify_load", return_value=True) as load, quiet():
+            got[label] = I.pull_models(), [c.args[0] for c in load.call_args_list]
+    return got
+
+
+def silent_start():
+    """Return exit code and success message of starts nothing answers."""
+    from ailocal import generation, opencode_setup, runtime, tls
+    got = {}
+    for label, (ready, lan, problem) in {"proxy silent": (False, "", ""), "sidecar silent": (True, "192.168.1.9", "no answer")}.items():
+        out = io.StringIO()
+        with tempfile.TemporaryDirectory() as box, po(runtime.policy, "state_root", return_value=Path(box)), \
+                po(runtime, "_require_tls", return_value=(lan, [])), po(runtime, "_preflight"), po(generation, "main", return_value=0), \
+                po(runtime, "_running", return_value=[]), po(runtime, "compose"), po(runtime, "_config_fingerprint", return_value="x"), \
+                po(runtime, "wait_ready", return_value=ready), po(tls, "url", return_value="https://lan"), po(tls, "probe", return_value=problem), \
+                po(tls, "trust_note", return_value="ca"), po(opencode_setup, "refresh"), po(I.time, "sleep"), contextlib.redirect_stdout(out):
+            got[label] = runtime.cmd_start([]), "ailocal is running" in out.getvalue()
+    return got
 
 
 def provenance():
@@ -173,7 +206,7 @@ def activation():
         restored = target.read_bytes() == b"previous"
     got = watched()
     wrong = {name: got[name] for name, want in {
-        "frozen": (True, False, 3), "stubborn": (False, True, 3), "healthy": (False, False, 1),
+        "frozen": (True, False, 6), "stubborn": (False, True, 6), "healthy": (False, False, 1),
         "refused": (False, False, 1), "foreign": (False, False, 0), "upgraded": (False, True, 0)}.items() if got[name][:3] != want}
     check("last exit code = 78" in err and "private-value" not in err and restored and not wrong
           and any(c.args[:2] == ("launchctl", "bootstrap") for c in r.call_args_list),
@@ -197,15 +230,18 @@ def loopback():
 
 
 def teardown():
-    S.section("destructive commands need consent")
+    S.section("lifecycle commands: consent and exit codes")
     from ailocal import clients, runtime
     # Removals are patched: a regression is recorded, never run on this host.
     with po(runtime, "_confirm", return_value=False), po(runtime, "compose") as compose_call, \
             po(I, "remove_login_agents") as agents, po(clients, "remove_client_writes", return_value=[]) as writes, \
             quiet():
         declined = runtime.cmd_teardown([]), runtime.cmd_stop(["--volumes"])
-    check(declined == (1, 1) and not (compose_call.called or agents.called or writes.called),
-          "a declined teardown or volume wipe exits 1 and changes nothing", repr(declined))
+    starts = silent_start()
+    check(declined == (1, 1) and not (compose_call.called or agents.called or writes.called)
+          and starts == {"proxy silent": (1, False), "sidecar silent": (1, False)},
+          "a declined teardown or volume wipe exits 1 and changes nothing; a start whose proxy or TLS sidecar never "
+          "answers exits 1 and does not say that ailocal is running (#260)", repr((declined, starts)))
 
 
 def main() -> int:
