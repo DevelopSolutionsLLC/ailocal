@@ -654,7 +654,7 @@ exec "$launchctl" kickstart -k "$job"
 
 
 def ollama_watch_command(binary: str) -> list[str]:
-    """Return the watcher's command, or [] for a binary that is not a cask link."""
+    """Return the watcher's command, or [] if the binary is no cask link."""
     real = Path(os.path.realpath(binary))
     if len(real.parents) > 2 and real.parents[2].name == "Caskroom" and Path(binary).is_symlink():
         return ["/bin/sh", "-c", OLLAMA_WATCH, "ollama-watch", binary]
