@@ -73,7 +73,7 @@ def routing(suite: Suite) -> None:
     for model, second in (("ollama_chat/qwen4:35b", fast), ("openai/Some-Model", PRIMARY)):
         served = [{**row, "model_info": info, "litellm_params": {"model": model}}
                   for row, info in zip(rows, (PRIMARY, second))]
-        with patch.object(remote, "_documents", return_value=(aliases, {"data": served})):
+        with patch.object(remote, "_documents", return_value=(aliases, {"data": [None, {"model_name": []}, *served]})):
             peers.append({name: entry.get("selection") for name, entry in remote.discover_peer(ORIGIN, "sk-x").items()})
     # The second gateway hides its model's name and copies the primary as fast.
     named = peers == [dict.fromkeys(aliases, "qwen4:35b"), {"ailocal-primary": None}]

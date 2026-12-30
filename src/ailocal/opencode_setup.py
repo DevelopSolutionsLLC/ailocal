@@ -164,10 +164,11 @@ def peers(known: dict[str, Any], key: str) -> dict[str, Any]:
     for value in re.split(r"[\s,]+", runtime.env_value("AILOCAL_PEERS").strip()):
         if not value:
             continue
-        name = value
+        # An invalid entry may hold credentials, so it is never printed.
+        name = "an entry in AILOCAL_PEERS"
         try:
             origin = remote.gateway_origin(value)
-            name = (urlsplit(origin).hostname or value).split(".")[0]
+            name = str(urlsplit(origin).hostname).split(".")[0]
             if name == here:
                 continue
             if name in (PROVIDER, *found) or name in known and not _shares_key(known[name]):

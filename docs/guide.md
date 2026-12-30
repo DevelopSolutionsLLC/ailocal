@@ -57,7 +57,7 @@ On a Mac without OpenCode settings, ailocal also sets these defaults, which are 
 | `plugins` | hides OpenCode's own list of Ollama models. It offers the same models with Ollama's default window: 32,768 tokens instead of 163,840 on a 32 GB Mac (2026-12-24) |
 | `update` | turns off OpenCode's update notice; a new ailocal release brings the next tested version |
 
-**Online models** appear in `/models` after you sign in to a provider with `/connect`; `"policies": []` adds OpenCode's free ones. ailocal keeps that empty list through every start, removal and new install. A session on an online model sends your prompts and the files it reads to that service, and the model name under the prompt is the only sign. OpenCode 2.6.1 gives no error when it cannot resolve the default model. It then takes the model of the last session, or else the newest one, and ailocal dates its primary so that this is the local one. A session can therefore start online when the last one was online, or when the `ailocal` provider is missing from the settings. To allow only local models, replace `policies` with:
+**Online models** appear in `/models` after you sign in to a provider with `/connect`; `"policies": []` adds OpenCode's free ones. ailocal keeps that empty list through every start, removal and new install. A session on an online model sends your prompts and the files it reads to that service, and the model name under the prompt is the only sign. OpenCode 2.6.1 gives no error when it cannot resolve the default model. It then takes the model of the last session, or else the newest one, and ailocal dates its primary so that this is the local one. A session can therefore start online when the last one was online, or when the `ailocal` provider is missing from the settings, and a model you pick stays picked for new sessions in that folder. To allow only local models, replace `policies` with:
 
 ```json
 "policies": [
@@ -72,7 +72,7 @@ On a Mac without OpenCode settings, ailocal also sets these defaults, which are 
 AILOCAL_PEERS=https://m2.example.com:4443 https://m3.example.com:4443
 ```
 
-The same line works on every Mac: each skips itself. The gateways must share this Mac's key (`ailocal key set`) and have a publicly trusted certificate. `ailocal start` reads their models and limits again; one that does not answer keeps its last entry. `opencode models` prints only identifiers, such as `m3/ailocal-primary`.
+The same line works on every Mac: each skips the gateway whose host name begins with its own local name. Every gateway listed receives this Mac's key, so list only your own; they must share that key (`ailocal key set`) and have a publicly trusted certificate. `ailocal start` reads their models and limits again; one that does not answer keeps its last entry. `opencode models` prints only identifiers, such as `m3/ailocal-primary`.
 
 **Existing settings** are changed only by `ailocal clients opencode`, after a backup, and gain only the provider. If your default model there is `ollama/…`, change it to `ailocal/ailocal-primary` for the profile's limits, and consider the `policies` entry above.
 

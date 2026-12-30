@@ -10,7 +10,7 @@ Release policy and the meaning of each bump: [docs/maintenance.md](docs/maintena
 
 - OpenCode's `/models` list names each entry after its real model and role, and each group after its Mac (#265).
 - `AILOCAL_PEERS` in `.env.local` adds the models of your other ailocal gateways to OpenCode's list, and keeps their names and limits current (#265).
-- With OpenCode's free online models shown (`"policies": []`), an unusable default model falls back to the local primary instead of an online model (#265). They stay hidden by default.
+- With OpenCode's free online models shown (`"policies": []`), an unusable default model falls back to the local primary instead of an online model, unless the last session was online (#265). They stay hidden by default.
 
 ### Security
 

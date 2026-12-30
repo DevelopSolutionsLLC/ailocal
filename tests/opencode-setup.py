@@ -146,6 +146,9 @@ def others():
         gateway.side_effect = ValueError("gateway connection failed")
         setup.refresh()
         got["offline"] = (settings()["providers"] == found, "m3 were not updated" in said.getvalue())
+        peers.return_value = "https://user:hidden@m4.lan"
+        setup.refresh()
+        got["invalid"] = "an entry in AILOCAL_PEERS were" in said.getvalue() and "hidden" not in said.getvalue()
         peers.return_value = ""
         for name, entry in (("own", typed), ("shared", typed | {"settings": typed["settings"] | key})):
             data = settings()
@@ -160,7 +163,7 @@ def others():
         setup.remove()
         got["removed"] = settings()
     return got == {"added": {"m3": "ailocal · m3", "m2": "ailocal · m2", "ailocal": "ailocal · here (this Mac)"},
-                   "entry": (True, "qwen4:35b · primary", False), "offline": (True, True), "own": True, "shared": True,
+                   "entry": (True, "qwen4:35b · primary", False), "offline": (True, True), "invalid": True, "own": True, "shared": True,
                    "adopted": True, "removed": {"mine": 1}}, got
 
 

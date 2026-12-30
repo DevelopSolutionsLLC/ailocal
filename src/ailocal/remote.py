@@ -316,13 +316,14 @@ def discover_peer(origin: str, key: str) -> dict[str, dict[str, Any]]:
     aliases, document = _documents(origin, key, timeout=5)
     models = advertised_geometry(aliases, document)
     for entry in document["data"]:
-        if not isinstance(entry, dict) or entry.get("model_name") not in models:
+        name = entry.get("model_name") if isinstance(entry, dict) else None
+        if not isinstance(name, str) or name not in models:
             continue
         upstream = entry.get("litellm_params")
         model = upstream.get("model") if isinstance(upstream, dict) else None
         selection = re.sub(r"^ollama(_chat)?/", "", str(model))
         if policy.selection_name_error(selection) is None:
-            models[entry["model_name"]]["selection"] = selection
+            models[name]["selection"] = selection
     # A profile without a fast role serves that alias as a copy of the primary.
     if models.get("ailocal-fast") == models["ailocal-primary"]:
         del models["ailocal-fast"]
