@@ -20,7 +20,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from harness import RESOURCES, Suite  # noqa: E402
-from ailocal import generation as G, policy as P  # noqa: E402
+from ailocal import clients as C, generation as G, policy as P  # noqa: E402
 
 S = Suite()
 check = S.check
@@ -147,6 +147,10 @@ def generated() -> None:
                 qwen4 = str(P.resolve_role(tier, row["slug"].removeprefix("ailocal-"), RESOURCES)["model"]).startswith("qwen4:")
                 if row["default_reasoning_level"] not in levels or ("medium" in levels) == qwen4:
                     bad[tier] = f"{row['slug']} offers {levels}"
+        for row in C.vscode_provider_document([], G.load_models_yaml(P.profile_path(tier, RESOURCES)))[-1]["models"]:
+            levels = row.get("supportsReasoningEffort", ["medium"])
+            if ("medium" in levels) == str(P.resolve_role(tier, row["id"].removeprefix("ailocal-"), RESOURCES)["model"]).startswith("qwen4:"):
+                bad[tier] = f"VS Code: {row['id']} offers {levels}"
     check(not bad, "every tier generates claude-local, leaves every hosted root empty and offers the thinking levels "
           "that each backend tells apart", repr(bad))
     if bad:

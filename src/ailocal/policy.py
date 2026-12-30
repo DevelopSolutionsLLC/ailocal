@@ -604,7 +604,7 @@ def _validate_role(role: str, cfg: object) -> None:
                     and re.fullmatch(r"[\w.-]+/[\w.-]+", str(source.get("repository", "")))
                     and re.fullmatch(r"[0-9a-f]{40}", str(source.get("revision", "")))
                     and source.get("quantize", "nvfp4") in ("nvfp4", "mxfp8")
-                    and all(re.fullmatch(r"[\w-][\w.-]*", str(source[k]))
+                    and all(isinstance(source[k], str) and re.fullmatch(r"[\w-][\w.-]*", source[k])
                             for k in ("renderer", "parser", "tokenizer") if k in source))
         native_keys = {"model", "sha256", "renderer", "parser"}
         draft_keys = {"draft_model", "draft_sha256"}

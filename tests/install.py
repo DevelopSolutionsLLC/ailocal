@@ -75,8 +75,10 @@ def original_weights() -> dict[str, bool]:
     recipe = {"repository": "fixture/model", "revision": "a" * 40, "quantize": "nvfp4", "renderer": "qwen4", "parser": "qwen4", "tokenizer": "tok"}
     listing = {"sha": "a" * 40, "siblings": [{"rfilename": n, "size": len(d), "blobId": blob(d)} for n, d in files.items()]}
     got = {}
-    for label, served in (("reviewed originals", files), ("changed originals", {**files, "model.safetensors": b"x"})):
-        made = {}
+    changed = {**files, "model.safetensors": b"x"}
+    for label, served, digest, free in (("reviewed originals", files, "sha256:n", 10**9), ("changed originals", changed, "sha256:n", 10**9),
+                                        ("import the daemon does not list", files, None, 10**9), ("too little disk space", files, "sha256:n", 3)):
+        made, asked = {}, []
 
         def run(command, _made=made, **k):
             if "create" in command:
@@ -84,15 +86,22 @@ def original_weights() -> dict[str, bool]:
                 _made.update(command=command, store=k["env"]["OLLAMA_MODELS"], files={f.name: f.read_text() for f in root.iterdir()})
             return NS(returncode=0)
 
-        def answer(request, _served=served, **k):
+        def answer(request, _served=served, _asked=asked, **k):
             url = getattr(request, "full_url", request)
-            return io.BytesIO(json.dumps(listing).encode() if "/api/" in url else _served[url.split("a" * 40 + "/")[1]])
+            _asked.append(url)
+            return io.BytesIO(b'{"renderer": "qwen4", "parser": "qwen4"}' if url.endswith("/api/show") else json.dumps(listing).encode()
+                              if "/api/" in url else _served[url.split("a" * 40 + "/")[1]])
         with tempfile.TemporaryDirectory() as box, po(M.policy, "state_root", return_value=Path(box)), \
                 po(M.policy, "ollama_model_store", return_value=Path("/store")), po(M.policy, "ollama_binary", return_value="ollama"), \
-                po(M, "verify_load", return_value=True), po(M, "_digest", return_value="sha256:n"), \
-                po(M.subprocess, "run", side_effect=run), po(M.urllib.request, "urlopen", side_effect=answer), quiet():
+                po(M, "verify_load", return_value=True), po(M, "_digest", return_value=digest), \
+                po(M.shutil, "disk_usage", return_value=NS(free=free)), po(M.subprocess, "run", side_effect=run), po(M.urllib.request, "urlopen", side_effect=answer), quiet():
             got[label] = M.install("fixture:s", recipe) and M.current("fixture:s", recipe)
-        if made:
+            kept = (Path(box) / "model-sources" / ("a" * 40) / "model.safetensors").exists()
+        if digest is None:
+            got["nothing is downloaded twice after a failed import"] = kept
+        if free == 3:
+            got["nothing is downloaded without the space for it"] = not [url for url in asked if "/resolve/" in url]
+        if label.startswith("reviewed"):
             got["only model files and the named tokenizer are used"] = (
                 set(made["files"]) == {"model.safetensors", "config.json", "tokenizer.json", "Modelfile"} and made["files"]["config.json"] == "{}")
             got["only the pinned quantization and chat format are used"] = (
