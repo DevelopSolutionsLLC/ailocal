@@ -91,7 +91,7 @@ repeat_penalty = 1.0
 [cyber]
 role = "Unrestricted coding (separate model)"
 active = "qwen3.5:4b-unrestricted-mtp"
-source = {model = "hf.co/localslm/Qwen3.5-4B-MTP-Uncensored:model_q4_k_m.gguf", sha256 = "0fe4f588e328513e7b55158a699fa68bc55be226ca338714e633569d4d2e5007", renderer = "qwen3.5", parser = "qwen3.5"}
+source = {model = "hf.co/localslm/Qwen3.5-4B-MTP-Uncensored:model_q4_k_m.gguf", sha256 = "0fe4f588e328513e7b55158a699fa68bc55be226ca338714e633569d4d2e5007", renderer = "qwen3.5", parser = "qwen3.5", projector_model = "hf.co/localslm/Qwen3.5-4B-MTP-Uncensored:mmproj.gguf", projector_sha256 = "a1e32e86ea99aa7a56f3dcfe7e63c1d0be9439d31fd07087099f15bc0fda0f22"}
 draft_num_predict = 1
 stop = ["<|im_end|>", "<|im_start|>"]
 preferred = ["qwen3.5:4b-unrestricted-mtp"]

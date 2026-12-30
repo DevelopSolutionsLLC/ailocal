@@ -4,6 +4,7 @@
 Writes only temp roots; never reaches this machine's Docker or Ollama.
 """
 import contextlib
+import hashlib
 import io
 import json
 import socket
@@ -28,6 +29,38 @@ D.STORE, D.BACKEND, D.RECEIPT = _NOWHERE / "store.json", _NOWHERE / "backend.soc
 S = Suite("INSTALL")
 check, po = S.check, patch.object
 quiet = lambda: contextlib.redirect_stdout(io.StringIO())  # noqa: E731
+
+
+def stopped_pulls() -> dict[str, bool]:
+    """Return which imports install when Ollama ends the pull early (#261)."""
+    parts = {"weights": b"w", "picture part": b"p"}
+    pins = {name: hashlib.sha256(data).hexdigest() for name, data in parts.items()}
+    recipe = {"model": "hf.co/fixture/model:w.gguf", "sha256": pins["weights"], "renderer": "qwen4", "parser": "qwen4",
+              "projector_model": "hf.co/fixture/model:p.gguf", "projector_sha256": pins["picture part"]}
+    cases = {"reviewed weights, pull ended after them": parts, "pull ended before the weights": {},
+             "pull ended before the picture part": {"weights": b"w"}, "stored weights changed": {**parts, "weights": b"x"}}
+    got, asked = {}, []
+    for label, stored in cases.items():
+        with tempfile.TemporaryDirectory() as box, po(M.policy, "state_root", return_value=Path(box)), \
+                po(M.policy, "ollama_model_store", return_value=Path(box)), po(M.policy, "ollama_binary", return_value="ollama"), \
+                po(M, "verify_load", return_value=True), po(M.subprocess, "run", return_value=NS(returncode=1)), \
+                po(M, "_digest", return_value="sha256:n"):
+            blobs = Path(box) / "blobs"
+            blobs.mkdir()
+            for name, data in stored.items():
+                (blobs / f"sha256-{pins[name]}").write_bytes(data)
+
+            def answer(request, _blobs=blobs, **k):
+                asked.append((request.full_url.rpartition("/")[2], json.loads(request.data)))
+                return io.BytesIO(json.dumps({"status": "success", "renderer": "qwen4", "parser": "qwen4", "modelfile":
+                                              "".join(f"FROM {_blobs / ('sha256-' + pin)}\n" for pin in pins.values())}).encode())
+            with po(M.urllib.request, "urlopen", side_effect=answer), quiet():
+                got[label] = bool(M.install("fixture:s", recipe)) and bool(M.current("fixture:s", recipe))
+    made = [body["files"] for path, body in asked if path == "create"]
+    got["only the checked files are used"] = made == [{"model.gguf": "sha256:" + pins["weights"],
+                                                      "mmproj.gguf": "sha256:" + pins["picture part"]}]
+    got["nothing unlisted is deleted"] = "delete" not in [path for path, _ in asked]
+    return got
 
 
 def native_gguf():
@@ -71,10 +104,12 @@ def native_gguf():
                 got[label] = bool(M.install(tag, recipe)) and bool(M.current(tag, recipe))
     want = {label: label.startswith("reviewed") for label in cases}
     loads = checked_models()
-    check(got == want and loads == {"busy reported": (0, ["idle:1b"]), "server silent": (0, ["busy:1b", "idle:1b"])},
-          "only an alias whose weights, head and projector match the reviewed digests installs; install loads each "
-          "installed model to check it, except one that Ollama holds in memory (#260)",
-          repr(({k: v for k, v in got.items() if v != want[k]}, loads)))
+    stopped = stopped_pulls()
+    check(got == want and loads == {"busy reported": (0, ["idle:1b"]), "server silent": (0, ["busy:1b", "idle:1b"])}
+          and stopped == {label: label.startswith(("reviewed", "only", "nothing")) for label in stopped},
+          "only an alias whose weights, head and projector match the reviewed digests installs, also when the pull ends "
+          "after them (#261); install loads each installed model to check it, except one that Ollama holds in memory (#260)",
+          repr(({k: v for k, v in got.items() if v != want[k]}, stopped, loads)))
 
 
 def checked_models():

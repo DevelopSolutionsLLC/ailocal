@@ -29,7 +29,7 @@ disk_gb = 15
 role = "Primary"
 active = "qwen3.5:9b-calibrated-mtp"
 preferred = ["qwen3.5:9b-calibrated-mtp"]
-source = {model = "hf.co/unsloth/Qwen3.5-9B-MTP-GGUF:Qwen3.5-9B-Q4_K_M.gguf", sha256 = "e8dd94817e95d6c0939102049d068418269978377b13616c4726235e232841fe", renderer = "qwen3.5", parser = "qwen3.5"}
+source = {model = "hf.co/unsloth/Qwen3.5-9B-MTP-GGUF:Qwen3.5-9B-Q4_K_M.gguf", sha256 = "e8dd94817e95d6c0939102049d068418269978377b13616c4726235e232841fe", renderer = "qwen3.5", parser = "qwen3.5", projector_model = "hf.co/unsloth/Qwen3.5-9B-MTP-GGUF:mmproj-F16.gguf", projector_sha256 = "5a40d1f771686432172a4981018a0d30d03a5aaf5793a5badd5416573362a232"}
 draft_num_predict = 3
 stop = ["<|im_end|>", "<|im_start|>"]
 reasoning = false
@@ -87,7 +87,7 @@ repeat_penalty = 1.0
 [cyber]
 role = "Unrestricted coding (separate model)"
 active = "qwen3.5:9b-unrestricted-mtp"
-source = {model = "hf.co/localslm/Qwen3.5-9B-MTP-Uncensored:model_q4_k_m.gguf", sha256 = "2d1019622dd398ba68d17cd78651ec24ed39e4e7e3a5ad563d1060f66a5ab06f", renderer = "qwen3.5", parser = "qwen3.5"}
+source = {model = "hf.co/localslm/Qwen3.5-9B-MTP-Uncensored:model_q4_k_m.gguf", sha256 = "2d1019622dd398ba68d17cd78651ec24ed39e4e7e3a5ad563d1060f66a5ab06f", renderer = "qwen3.5", parser = "qwen3.5", projector_model = "hf.co/localslm/Qwen3.5-9B-MTP-Uncensored:mmproj.gguf", projector_sha256 = "05f662501f8bd45607b079723a3e238a4e888fd085a10a53f4057a0e250f6934"}
 draft_num_predict = 3
 stop = ["<|im_end|>", "<|im_start|>"]
 preferred = ["qwen3.5:9b-unrestricted-mtp"]

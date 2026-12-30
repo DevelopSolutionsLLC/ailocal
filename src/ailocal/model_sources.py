@@ -207,44 +207,63 @@ def _record(model: str, source: dict) -> None:
     temporary.replace(path)
 
 
+def _pull(tag: str, sha256: str) -> bool:
+    """Pull `tag` and return whether Ollama lists it, or raise without its weights.
+
+    Hugging Face sends small layers without a redirect, at which Ollama up to
+    0.40.26 ends a pull (ollama#20912): the weights, its first layer, are then
+    stored but unchecked and unlisted. RETIRE once the minimum Ollama has the fix.
+    """
+    if not subprocess.run([policy.ollama_binary(), "pull", tag], timeout=3600).returncode:
+        return True
+    blob = policy.ollama_model_store() / "blobs" / f"sha256-{sha256}"
+    if not blob.is_file():
+        raise ValueError("the pull ended without the reviewed weights")
+    print("  The pull ended after the weights; checking them against the reviewed pin", flush=True)
+    with blob.open("rb") as stream:
+        if hashlib.file_digest(stream, "sha256").hexdigest() != sha256:
+            raise ValueError("stored weights differ from the reviewed pin")
+    return False
+
+
 def _native(model: str, source: dict) -> bool:
     """Configure supported native rendering on a digest-checked GGUF pull."""
-    if subprocess.run([policy.ollama_binary(), "pull", source["model"]],
-                      timeout=3600).returncode:
-        return False
+    listed = {source["model"]: _pull(source["model"], source["sha256"])}
     base = policy.ollama_url().rstrip("/")
 
     def call(path: str, body: dict) -> dict:
         _, raw = http_fetch(base + path, payload=body, timeout=180)
         return json.loads(raw)
 
-    shown = call("/api/show", {"model": source["model"]})
-    expected = policy.ollama_model_store() / "blobs" / ("sha256-" + source["sha256"])
-    if _native_assets(shown)["FROM"][:1] != [str(expected)]:
-        raise ValueError("native source weight digest differs from the reviewed pin")
+    if listed[source["model"]]:
+        shown = call("/api/show", {"model": source["model"]})
+        expected = policy.ollama_model_store() / "blobs" / ("sha256-" + source["sha256"])
+        if _native_assets(shown)["FROM"][:1] != [str(expected)]:
+            raise ValueError("native source weight digest differs from the reviewed pin")
     recipe = {"model": model, "renderer": source["renderer"], "parser": source["parser"],
               "stream": False}
     attached = {}
     for kind in ("draft", "projector"):
         if f"{kind}_model" not in source:
             continue
-        if subprocess.run([policy.ollama_binary(), "pull", source[f"{kind}_model"]],
-                          timeout=3600).returncode:
-            return False
-        head = call("/api/show", {"model": source[f"{kind}_model"]})
-        blob = policy.ollama_model_store() / "blobs" / ("sha256-" + source[f"{kind}_sha256"])
-        head_assets = _native_assets(head)
-        if (head_assets["FROM"][:1] != [str(blob)]
-                and (kind != "draft" or head_assets["DRAFT"] != [str(blob)])):
-            raise ValueError(f"native {kind} weight digest differs from the reviewed pin")
+        tag = source[f"{kind}_model"]
+        listed[tag] = _pull(tag, source[f"{kind}_sha256"])
+        if listed[tag]:
+            head = call("/api/show", {"model": tag})
+            blob = policy.ollama_model_store() / "blobs" / ("sha256-" + source[f"{kind}_sha256"])
+            head_assets = _native_assets(head)
+            if (head_assets["FROM"][:1] != [str(blob)]
+                    and (kind != "draft" or head_assets["DRAFT"] != [str(blob)])):
+                raise ValueError(f"native {kind} weight digest differs from the reviewed pin")
         attached[kind] = "sha256:" + source[f"{kind}_sha256"]
     if "draft" in attached:
         # Native GGUF attachment; reuses the digest-checked blob unrewritten.
         recipe["draft_files"] = {"draft.gguf": attached["draft"]}
-    if "projector" in attached:
+    if "projector" in attached or not listed[source["model"]]:
         # `files`, not `from`: binds target and reviewed projector by digest.
-        recipe["files"] = {"model.gguf": "sha256:" + source["sha256"],
-                           "mmproj.gguf": attached["projector"]}
+        recipe["files"] = {"model.gguf": "sha256:" + source["sha256"]}
+        if "projector" in attached:
+            recipe["files"]["mmproj.gguf"] = attached["projector"]
     else:
         recipe["from"] = source["model"]
     result = call("/api/create", recipe)
@@ -255,8 +274,8 @@ def _native(model: str, source: dict) -> bool:
         raise ValueError("native alias did not retain its reviewed weights and rendering")
     # Alias owns the pinned blobs; drop the pull's manifest so `ollama list`
     # shows only policy names. Shared layers survive; `current()` checks alias.
-    for name in (source["model"], source.get("draft_model"), source.get("projector_model")):
-        if not name or name == model:
+    for name, present in listed.items():
+        if not present or name == model:
             continue
         try:
             http_fetch(base + "/api/delete", payload={"model": name}, method="DELETE", timeout=60)
