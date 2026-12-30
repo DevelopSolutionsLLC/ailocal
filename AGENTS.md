@@ -89,7 +89,7 @@ FIVE roots. Each has ONE owner and ONE lifecycle, and `policy.py` is the only pl
 | the package's `resources/` | `AILOCAL_DATA` | the distribution | immutable — Compose mounts it `:ro` |
 | `~/.config/ailocal` | `AILOCAL_CONFIG` | **the operator** — `profiles/`, `.env.local` | preserved; a shipped default is replaced only while it still matches the digest recorded at install |
 | `~/.config/ailocal` | `AILOCAL_CLIENTS` | **ailocal** — generated client config | disposable; rewritten on every `ailocal start` |
-| `~/.local/state/ailocal` | `AILOCAL_STATE` | ailocal | disposable |
+| `~/.local/state/ailocal` | `AILOCAL_STATE` | ailocal | disposable; between a removal and the next `ailocal clients`, `opencode-removed.json` holds the OpenCode settings to put back |
 | `~/.local/share/ailocal/runtimes` | `AILOCAL_RUNTIMES` | ailocal | immutable versioned installs; teardown removes intact owned payloads and preserves modified/foreign files. The tested OpenCode is in `opencode/` beside it |
 
 An override of the policy root must move policy and nothing else. Authored policy and generated client config share a directory and must never share a resolver.

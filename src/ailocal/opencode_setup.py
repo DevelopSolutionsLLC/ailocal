@@ -174,7 +174,8 @@ def configure(*, adopt: bool) -> bool:
         return False
     known = data.get("providers", {})
     if PROVIDER not in known and existing and not adopt:
-        print("  Your OpenCode settings were not changed. To add the local models: ailocal clients opencode")
+        print("  Your OpenCode settings were not changed. To add the local models"
+              f"{' and what the removal took out' if _removed() else ''}: ailocal clients opencode")
         return False
     key = clients._master_key().encode()
     if rotated := not key_path().is_file() or key_path().read_bytes() != key:
@@ -274,6 +275,7 @@ def remove(dry: bool = False) -> list[str]:
         taken = {k: v for k, v in data.items() if k not in kept and k != "providers"}
         if not dry:
             clients.backup(path)
+            removed_path().unlink(missing_ok=True)
             if taken and (kept or path.is_symlink() or taken != DEFAULTS):
                 removed_path().parent.mkdir(parents=True, exist_ok=True)
                 remote.write_private(removed_path(), json.dumps(taken, indent=2).encode())

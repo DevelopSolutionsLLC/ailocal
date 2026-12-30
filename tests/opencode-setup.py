@@ -82,8 +82,9 @@ def reinstalled():
             if not change:
                 path.rename(root / "dotfiles.json")
                 path.symlink_to(root / "dotfiles.json")
+            setup.removed_path().write_text('{"model": "old"}')
             setup.remove(dry=True)
-            dry = setup.removed_path().exists()
+            dry = "old" not in setup.removed_path().read_text()
             setup.remove()
             blocked = path.exists() and "policies" in settings()
             same.append((dry, blocked, setup.setup(adopt=True), settings() == before, setup.removed_path().exists()))
