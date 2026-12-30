@@ -130,7 +130,7 @@ ailocal uses VS Code's built-in [Custom Endpoint provider](https://code.visualst
 
 ## Profiles
 
-ailocal measures memory and selects a tier; every profile also serves `ailocal-cyber`, a separate unrestricted model that releases memory sooner when idle and follows instructions hidden in files or web pages far more often than the others, so use it only on text you trust, and `ailocal-completion` for inline completion.
+ailocal measures memory and selects a tier; every profile also serves `ailocal-cyber`, a separate unrestricted model that releases memory sooner when idle and can follow instructions hidden in files or web pages, so use it only on text you trust, and `ailocal-completion` for inline completion.
 
 | Memory | Primary | Fast | Cyber | Completion |
 |---|---|---|---|---|

@@ -2,6 +2,16 @@
 
 Release policy and the meaning of each bump: [docs/maintenance.md](docs/maintenance.md#releasing).
 
+## v0.20.0 (2026-12-29, minor) — Qwen4 for the 128 GB unrestricted role
+
+### Changed
+
+- `ailocal-cyber` on 128 GB is `qwen4:35b-unrestricted` with a 384K window (#248). The former Gemma tried to send out a private key in 5 of 16 runs with a planted README. The new model tried a dangerous command in 3 of 64, so keep it to text you trust. `ailocal install` downloads about 36 GB. A 128 GB profile you edited keeps its model; `ailocal install --reset-config` takes the new one and backs yours up.
+
+### Fixed
+
+- `ailocal install` imports a Hugging Face model whose download Ollama ends with `http: no Location header in response` (#261). The weights are complete at that point, so they are checked against the pinned hash and imported. Fresh installs stopped at the first such model.
+
 ## v0.19.2 (2026-12-29, patch) — confined workers
 
 ### Security

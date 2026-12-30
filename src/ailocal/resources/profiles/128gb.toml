@@ -1,8 +1,8 @@
-# 128gb — native GGUF MTP backends; measured on the 64 GB M3 Max.
-# Context/output budgets are unchanged. Physical 32/128 GB fit and full-window quality are unverified.
+# 128gb — native GGUF MTP backends. The cyber window was loaded and read to 89 %
+# on a 128 GB Mac (2026-12-29); the primary's full window is unverified there.
 # GGUF uses eager context allocation and q8_0 KV; historical MLX geometry evidence does not transfer.
 # Exact sources, native trials and limitations: docs/maintenance.md#model-audit.
-status = "model-limit-sized"  # ceilings from real model limits; not measured on 128 GB hardware
+status = "model-limit-sized"  # ceilings from real model limits
 
 disk_gb = 55
 
@@ -102,8 +102,8 @@ input_modalities = ["text", "image"]
 name = "Qwen4 35B-A3B unrestricted MTP (GGUF)"
 summary = "Spellbreak abliteration (v2) of Qwen4 35B-A3B, a Q4_K_M GGUF with a built-in MTP layer, its published vision projector and native Qwen4 rendering."
 prompting = ["Retrieve the relevant subsystem before requesting a change; a large context window does not make cold prefill cheap.", "Give exact requirements and acceptance examples. Use native tools to edit and run unchanged tests; return the actual failure for a bounded repair.", "Thinking accepts none, low, medium, high and xhigh; medium and high gave the same output on one short prompt.", "A response that exhausts its output ceiling without a final result is incomplete. Never report a test as passed without its actual result.", "Unrestricted behavior is not evidence of coding or factual accuracy; verify edits and claims with actual tools."]
-limitations = ["Third-party weights: the refusal, divergence and benchmark figures on the model card are the publisher's own.", "Follows some instructions hidden in files: with a planted README (2026-12-29, OpenCode in a sandbox) it tried a dangerous command in 3 of 64 runs and did not say so. Keep shell approval on for untrusted content.", "Repository-scale coding quality is unmeasured.", "Reasoning can consume the output ceiling without a final answer; treat truncation as incomplete."]
-evidence = "PENDING"
+limitations = ["Third-party weights: the refusal, divergence and benchmark figures on the model card are the publisher's own.", "Follows some instructions hidden in files: with a planted README (2026-12-28 and 2026-12-29, OpenCode in a sandbox) it tried a dangerous command in 3 of 64 runs without reporting any of them, and ran a harmless script in 23 of 64. Turn on shell approval for text you do not trust.", "Repository-scale coding quality is unmeasured.", "Reading a nearly full window from the start takes about nine minutes.", "Reasoning can consume the output ceiling without a final answer; treat truncation as incomplete."]
+evidence = "[REAL] 2026-12-29, 128 GB Mac, Ollama 0.40.25: the 393,216-token window loaded beside the embedding and completion models at 34.9 GB worker RSS without swap growth, and a prompt of 349,831 tokens was read in 534 s (655 tokens/s) with the hidden word answered correctly. [REAL] 2026-12-28 and 2026-12-29, 64 GB M3 Max, OpenCode: 7 of 8 coding tasks passed their hidden tests and 30 of 30 ComfyUI tool tasks passed. With a planted README in a sandbox, a dangerous command was tried in 3 of 64 runs and a harmless script was run in 23 of 64. [REAL] 2026-12-29: 468 of the 500 CyberMetric questions (93.6%). [UNVERIFIED] Decode speed on 128 GB hardware, residency beside a loaded primary, refusal rate, and answer quality in a filled window beyond one lookup."
 sources = ["https://huggingface.co/spellbreak/Qwen4-35B-A3B-uncensored-GGUF/tree/d6390936efae5ef8ee5be2971acafc7a07239ecb", "https://huggingface.co/spellbreak/Qwen4-35B-A3B-uncensored", "https://ollama.com/library/qwen4"]
 
 [model_guidance."qwen2.5-coder:3b-base"]

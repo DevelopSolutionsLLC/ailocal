@@ -29,7 +29,7 @@ Omit `--ca-file` when the gateway certificate verifies with the client runtime's
 brew install --cask docker-desktop ollama-binary     # open Docker Desktop once afterwards
 brew install pipx ripgrep trivy cosign                # cosign is recommended, the rest required
 brew install --cask claude-code codex visual-studio-code   # any you want; open VS Code once
-pipx install git+https://github.com/DevelopSolutionsLLC/ailocal.git@v0.19.2
+pipx install git+https://github.com/DevelopSolutionsLLC/ailocal.git@v0.20.0
 ailocal install
 ailocal check                                        # success: CHECK: OK on the last line
 ```
@@ -70,7 +70,7 @@ opencode            # OpenCode with your local models
 | 16 GB | `qwen3.5:4b-mtp` | 96K | ~10 GB |
 | 32 GB | `qwen3.5:9b-calibrated-mtp` | 160K | ~15 GB |
 | 64 GB | `gemma4:26b-qat-mtp` | 192K | ~37 GB |
-| 128 GB | `gemma4:26b-qat-mtp` | 256K | ~37 GB |
+| 128 GB | `gemma4:26b-qat-mtp` | 256K | ~55 GB |
 
 ## Documentation
 
