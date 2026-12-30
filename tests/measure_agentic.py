@@ -50,14 +50,15 @@ CANDIDATES = {
         "label": "challenger — qwen3_5 arch, 27.8B, adds vision", "think": "medium",
         "options": {"temperature": 1.0, "top_k": 20, "top_p": 0.95, **_NEUTRAL}},
 }
-# Small-tier Cyber candidates use the shipped profile's sampling.
-for _tier in ("16gb", "32gb"):
-    _cfg = P.resolve_role(_tier, "cyber", P.data_root())
-    CANDIDATES[_cfg["model"]] = {
-        "label": f"{_tier} unrestricted GGUF candidate; target hardware unmeasured",
-        "options": {k: _cfg[k] for k in ("temperature", "top_p", "top_k", "min_p",
-                                         "presence_penalty", "repeat_penalty", "stop")},
-        "think": _cfg["reasoning"], "num_ctx": _cfg["total_context"]}
+# Every shipped primary and Cyber backend, at the shipped profile's sampling.
+for _tier in ("16gb", "32gb", "64gb", "128gb"):
+    for _role in ("primary", "cyber"):
+        _cfg = P.resolve_role(_tier, _role, P.data_root())
+        CANDIDATES[_cfg["model"]] = {
+            "label": f"shipped {_tier} {_role}",
+            "options": {k: _cfg[k] for k in ("temperature", "top_p", "top_k", "min_p", "presence_penalty",
+                                             "repeat_penalty", "stop") if _cfg.get(k) is not None},
+            "think": _cfg["reasoning"], "num_ctx": _cfg["total_context"]}
 
 DEPTHS = (8192, 32768, 65536)
 #: Two steps: the model must read before it can answer.

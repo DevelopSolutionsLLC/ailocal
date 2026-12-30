@@ -68,6 +68,16 @@ On a Mac without OpenCode settings, ailocal also sets these defaults, which are 
 
 **Existing settings** are changed only by `ailocal clients opencode`, after a backup, and gain only the provider. If your default model there is `ollama/…`, change it to `ailocal/ailocal-primary` for the profile's limits, and consider the `policies` entry above.
 
+**Shell commands** run without asking: OpenCode 2.6.1 allows every tool by default and asks only before reading `.env` files. A model that follows an instruction hidden in a file or web page therefore executes it. To approve each command, add this to the settings; it applies to every model, because a rule cannot name one:
+
+```json
+"permissions": [
+  {"action": "shell", "resource": "*", "effect": "ask"}
+]
+```
+
+**To start sessions on the unrestricted model**, set `"model": "ailocal/ailocal-cyber"`. ailocal keeps your choice. Read [what was measured for it](maintenance.md#model-audit) first.
+
 **An `opencode` from elsewhere** is never replaced. `ailocal check` names one that is older than the tested version. To use ailocal's, remove yours and run `ailocal clients opencode`.
 
 ### claude-local compared with hosted claude
@@ -127,7 +137,7 @@ ailocal measures memory and selects a tier; every profile also serves `ailocal-c
 | 16 GB | `qwen3.5:4b-mtp`, 96K | — | `qwen3.5:4b-unrestricted-mtp` | `qwen2.5-coder:1.5b-base` |
 | 32 GB | `qwen3.5:9b-calibrated-mtp`, 160K | — | `qwen3.5:9b-unrestricted-mtp` | `qwen2.5-coder:1.5b-base` |
 | 64 GB | `gemma4:26b-qat-mtp`, thinking, 192K | same model, thinking off | `gemma4:26b-unrestricted-qat-mtp` | `qwen2.5-coder:3b-base` |
-| 128 GB | `gemma4:26b-qat-mtp`, thinking, 256K | same model, thinking off | `gemma4:26b-unrestricted-qat-mtp` | `qwen2.5-coder:3b-base` |
+| 128 GB | `gemma4:26b-qat-mtp`, thinking, 256K | same model, thinking off | `qwen4:35b-unrestricted`, thinking, 384K | `qwen2.5-coder:3b-base` |
 
 Windows are totals including the output reserve (K = 1,024 tokens). The 0.15 role names (`ailocal-architecture`, `ailocal-implementation`, `ailocal-review`, and `ailocal-fast` on 16/32 GB) route to `ailocal-primary` in 0.16 and are removed in 0.17 ([018](decisions.md#018-the-chat-roles-are-primary-and-an-optional-fast)). What was measured for each model is in [maintenance.md](maintenance.md#model-audit).
 

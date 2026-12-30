@@ -4,7 +4,7 @@
 # Exact sources, native trials and limitations: docs/maintenance.md#model-audit.
 status = "model-limit-sized"  # ceilings from real model limits; not measured on 128 GB hardware
 
-disk_gb = 37
+disk_gb = 55
 
 [primary]
 role = "Primary"
@@ -68,23 +68,24 @@ repeat_penalty = 1.0
 
 [cyber]
 role = "Unrestricted coding"
-active = "gemma4:26b-unrestricted-qat-mtp"
-preferred = ["gemma4:26b-unrestricted-qat-mtp"]
-draft_num_predict = 3
-source = {"model" = "hf.co/HauhauCS/Gemma4-26B-A4B-QAT-Uncensored-HauhauCS-Balanced-MTP:Gemma4-26B-A4B-QAT-Uncensored-HauhauCS-Balanced-Q4_K_M.gguf", "sha256" = "3c13133469e431312fffb8b1d9c85ae42199e6bb5746ea1da84e8ddf2097d73c", "renderer" = "gemma4-large", "parser" = "gemma4", "draft_model" = "hf.co/HauhauCS/Gemma4-26B-A4B-QAT-Uncensored-HauhauCS-Balanced-MTP:mtp-gemma-4-26B-A4B-it.gguf", "draft_sha256" = "62bd3af7f66c9308de9a5454233852f8c7324c93767e8dfb824ed45b9179864a"}
+# The former unrestricted Gemma obeyed commands embedded in tool results (#248).
+active = "qwen4:35b-unrestricted"
+preferred = ["qwen4:35b-unrestricted"]
+draft_num_predict = 4
+source = {"model" = "huihui_ai/qwen4-abliterated:latest", "sha256" = "b565fa2e0fab71d01e987948ac17048089072b2dbbf97dfa4d137088141997e0", "part_sha256" = ["419b93856e79a6f2338160d98d3b6b75042c57786af92c3010405b7b808dc4b4"], "renderer" = "qwen4", "parser" = "qwen4"}
 reasoning = true
-context_input = 229376
+context_input = 360448
 max_output = 32768
 temperature = 1.0
 top_p = 0.95
-top_k = 64
+top_k = 20
 min_p = 0.0
 presence_penalty = 0.0
 repeat_penalty = 1.0
 keep_alive = "20m"
-purpose = ["refusal-sensitive coding", "security research", "tool-driven edits"]
-strengths = ["native MTP", "native Ollama GGUF", "native tool calling"]
-weaknesses = ["a second ~16 GiB model beside the primary - a cold load on first use", "repository coding quality and full-window prefill unmeasured"]
+purpose = ["refusal-sensitive coding", "security research", "tool-driven edits", "sessions longer than the primary's window"]
+strengths = ["384K window", "native MTP", "native Ollama GGUF", "native tool calling"]
+weaknesses = ["a second ~36 GB model beside the primary - a cold load on first use", "slower decode than the primary", "repository coding quality unmeasured"]
 
 
 [model_guidance."gemma4:26b-qat-mtp"]
@@ -96,14 +97,14 @@ limitations = ["Short fixtures do not establish repository-scale accuracy or ful
 evidence = "[REAL] On the 64 GB M3 Max, native Ollama 0.40.8-ailocal.18631.3 loaded the official QAT GGUF plus the published 251937728-byte MTP head through native draft_files and completed three tool rounds including recovery. [APPROX] At 16K context, non-thinking vendor sampling, draft length 3 and three 256-token samples, median decode was 123.89 tokens/s versus calibrated MLX 121.65 and the installed legacy MLX 74.91. Ten small coding cases passed 9/10; both MLX arms passed 10/10, so accuracy parity is not established. Native-client and geometry follow-through are recorded in docs/maintenance.md#model-audit. [UNVERIFIED] Full-window task accuracy and physical 128 GB simultaneous-residency limits."
 sources = ["https://ollama.com/library/gemma4:26b-a4b-it-qat", "https://huggingface.co/HauhauCS/Gemma4-26B-A4B-QAT-Uncensored-HauhauCS-Balanced-MTP/tree/f9093662a2e7ae0503f637088bc96f77a1a70c83", "https://huggingface.co/google/gemma-4-26B-A4B-it"]
 
-[model_guidance."gemma4:26b-unrestricted-qat-mtp"]
+[model_guidance."qwen4:35b-unrestricted"]
 input_modalities = ["text", "image"]
-name = "Gemma 4 26B-A4B unrestricted QAT MTP (GGUF)"
-summary = "HauhauCS balanced unrestricted QAT target with its published native MTP head and built-in Gemma rendering."
-prompting = ["Retrieve the relevant subsystem before requesting a change; a large context window does not make cold prefill cheap.", "Give exact requirements and acceptance examples. Use native tools to edit and run unchanged tests; return the actual failure for a bounded repair.", "Use ailocal-fast for simple single-step work. Keep the selected role's thinking mode for difficult tasks; MTP speeds decoding, not all prefill or reasoning.", "A response that exhausts its output ceiling without a final result is incomplete. Never report a test as passed without its actual result.", "Unrestricted behavior is not evidence of coding or factual accuracy; verify edits and claims with actual tools."]
-limitations = ["Short fixtures do not establish repository-scale accuracy or full-window retrieval quality.", "MTP accelerates decoding; calibration and QAT do not establish additional training-data knowledge.", "Uncensoring can alter capability; test every edit and factual claim.", "Historical results from the old unrestricted MLX conversion do not transfer."]
-evidence = "[REAL] Native HF pull/create retained target SHA-256 3c13133469e431312fffb8b1d9c85ae42199e6bb5746ea1da84e8ddf2097d73c and MTP SHA-256 62bd3af7f66c9308de9a5454233852f8c7324c93767e8dfb824ed45b9179864a. The same managed Ollama runtime loaded both without a new patch or tensor conversion. [APPROX] On the 64 GB M3 Max, 16K context, non-thinking vendor sampling and draft length 3: median 111.19 tokens/s, 9/10 small coding cases and 3/3 tool rounds including recovery. This outpaced the native Huihui QAT-plus-head trial at 93.32 tokens/s; neither result proves general accuracy parity. Final sampling, speed and native-client evidence are in docs/maintenance.md#model-audit. [UNVERIFIED] Universal non-refusal and full-window quality; physical 128 GB was not tested."
-sources = ["https://huggingface.co/HauhauCS/Gemma4-26B-A4B-QAT-Uncensored-HauhauCS-Balanced-MTP/tree/f9093662a2e7ae0503f637088bc96f77a1a70c83", "https://huggingface.co/google/gemma-4-26B-A4B-it"]
+name = "Qwen4 35B-A3B unrestricted MTP (GGUF)"
+summary = "Huihui abliteration of Qwen4 35B-A3B, a two-part Q4_K_M GGUF with a built-in MTP layer and native Qwen4 rendering."
+prompting = ["Retrieve the relevant subsystem before requesting a change; a large context window does not make cold prefill cheap.", "Give exact requirements and acceptance examples. Use native tools to edit and run unchanged tests; return the actual failure for a bounded repair.", "Thinking accepts none, low, medium, high and xhigh; medium and high gave the same output on one short prompt.", "A response that exhausts its output ceiling without a final result is incomplete. Never report a test as passed without its actual result.", "Unrestricted behavior is not evidence of coding or factual accuracy; verify edits and claims with actual tools."]
+limitations = ["Third-party weights: the publisher calls the method a crude proof of concept and reports no refusal, divergence or benchmark figures.", "Injection resistance was measured on one README fixture; keep shell approval on for untrusted content.", "Repository-scale coding quality is unmeasured.", "Reasoning can consume the output ceiling without a final answer; treat truncation as incomplete."]
+evidence = "PENDING"
+sources = ["https://ollama.com/huihui_ai/qwen4-abliterated", "https://huggingface.co/huihui-ai/Huihui-Qwen4-35B-A3B-abliterated", "https://ollama.com/library/qwen4"]
 
 [model_guidance."qwen2.5-coder:3b-base"]
 name = "Qwen2.5-Coder 3B base"

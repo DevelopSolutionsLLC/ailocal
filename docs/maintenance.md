@@ -137,7 +137,7 @@ Shipped selections (profiles `16gb`, `32gb`, `64gb`, `128gb`):
 | 16 GB | `qwen3.5:4b-mtp` | resolves to primary | `qwen3.5:4b-unrestricted-mtp` | `qwen2.5-coder:1.5b-base` |
 | 32 GB | `qwen3.5:9b-calibrated-mtp` | resolves to primary | `qwen3.5:9b-unrestricted-mtp` | `qwen2.5-coder:1.5b-base` |
 | 64 GB | `gemma4:26b-qat-mtp` | `gemma4:26b-qat-mtp`, thinking off | `gemma4:26b-unrestricted-qat-mtp` | `qwen2.5-coder:3b-base` |
-| 128 GB | `gemma4:26b-qat-mtp` | `gemma4:26b-qat-mtp`, thinking off | `gemma4:26b-unrestricted-qat-mtp` | `qwen2.5-coder:3b-base` |
+| 128 GB | `gemma4:26b-qat-mtp` | `gemma4:26b-qat-mtp`, thinking off | `qwen4:35b-unrestricted` | `qwen2.5-coder:3b-base` |
 
 ### Common
 
@@ -149,7 +149,7 @@ Shipped selections (profiles `16gb`, `32gb`, `64gb`, `128gb`):
 | Sampling, 64/128 GB chat roles | Google preset: temperature 1, top_p 0.95, top_k 64, repeat penalty 1; primary and cyber thinking on, fast thinking off. Matches Google's card (source review 2026-10-28). |
 | Sampling, completion | Temperature 0.1, top_p 0.9, top_k 20, native FIM formatting. |
 | Native context window | Every chat backend reports `context_length` 262144 via `/api/show` ([REAL] 2026-10-28; 4B library build re-read 2026-11-06). |
-| Geometry rule | Admission is bounded by memory up to the native window; cyber total equals primary total on every tier (regression-pinned 2026-10-28). |
+| Geometry rule | Admission is bounded by memory up to the native window; cyber total equals primary total on 16, 32 and 64 GB, and is 393,216 on 128 GB (#248). |
 | MTP output identity | Two short greedy prompts per backend, MTP off vs selected depth: 8/8 identical ([REAL] 2026-10-27, the four 32/64 GB backends then selected; not distributional proof). |
 | Prompt cache reuse | Strict raw continuation: Qwen 3,821/3,829 tokens, Gemma 4,488/4,497 (~99.8%) ([REAL] 2026-10-27/28; synthetic, not client history). |
 | Image input | All six chat backends identified two color fixtures, 12/12, native API, 8192 context, thinking off ([REAL] 2026-10-28). |
@@ -246,7 +246,7 @@ Official `gemma4:26b-a4b-it-qat` QAT Q4_0 target plus the 251,937,728-byte Hauha
 
 Unverified: thinking-enabled full-window task speed; filled-window quality; the 64 GB residency margin on a 64 GB Mac; 128 GB hardware (128 GB reuses 64 GB evidence); other Gemma 4 task shapes for #68/#69.
 
-### gemma4:26b-unrestricted-qat-mtp (64/128 GB cyber)
+### gemma4:26b-unrestricted-qat-mtp (64 GB cyber)
 
 HauhauCS QAT Q4_K_M target (`Gemma4-26B-A4B-QAT-Uncensored-HauhauCS-Balanced-MTP`, revision `f9093662a2e7ae0503f637088bc96f77a1a70c83`) plus the same MTP head; `gemma4-large`/`gemma4`; draft depth 3; keep_alive 20m.
 
