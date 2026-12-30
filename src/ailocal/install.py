@@ -744,8 +744,9 @@ def remove_login_agents() -> None:
     step("Removing ailocal startup LaunchAgents")
     for label in AGENTS + RETIRED_AGENTS:
         _bootout(label)
-        (LA_DIR / f"{label}.plist").unlink(missing_ok=True)
-        ok(f"removed {label}")
+        if (plist := LA_DIR / f"{label}.plist").exists():
+            plist.unlink()
+            ok(f"removed {label}")
     for key in sorted(set(OLLAMA_ENV) | {"OLLAMA_NUM_PARALLEL"}):
         _run("launchctl", "unsetenv", key, capture=True, timeout=5)
     ok("cleared the OLLAMA_* session environment com.ailocal.ollama-env published")
@@ -1079,7 +1080,7 @@ def _write_env(assume_yes: bool) -> None:
              f"{environment.generated_file()}; copy provider keys you still need into "
              f"{environment.user_file()} and delete it")
     environment.ensure()
-    ok(f"generated secrets in {environment.generated_file()} (chmod 600)")
+    ok(f"secrets in {environment.generated_file()} (chmod 600)")
     ok(f"your keys and overrides in {environment.user_file()} (chmod 600)")
 
 
@@ -1388,7 +1389,7 @@ def cmd_install(argv: list[str]) -> int:
         warn(f"--reset-config replaced your edited files; originals saved to "
              f"{report['backup']}")
     for rel in report["preserved"]:
-        dim(f"kept {rel} (edited since install)")
+        dim(f"kept {rel}: yours differs from the shipped default (--reset-config takes that)")
     for rel in report["absent"]:
         dim(f"absent {rel} (shipped default you removed)")
     for rel in report["retired"]:

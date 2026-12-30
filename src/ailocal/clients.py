@@ -527,13 +527,14 @@ def install_vscode(argv: list[str]) -> int:
         return VSCODE_FAILED
 
     print("\n  NOT verifiable from a script, and not claimed: whether a VS Code")
-    print("  CHAT TURN reaches the model. That needs the GUI — run")
+    print("  CHAT TURN reaches the model: choose an ailocal model there and send a message.")
     return VSCODE_OK
 
 
 #: SHA-256 of past Copilot instruction heads; a match is provably ailocal's.
-#: tests/clients.py recomputes the set from git history (#108).
+#: A release that changes the head adds the hash of the head it replaces.
 RETIRED_COPILOT_HEADS = frozenset({
+    "c584bfd8e2f9c4a4859c81c16fb207860838881578029c3e99116cfb5494be42",  # 0.19.1
     "88df9fba7fbcae78e1f0c194a249902ecd2a324f453319c01b7bea48f2259807",  # c73ea03
 })
 
@@ -1058,7 +1059,8 @@ def remove_client_writes(dry: bool = False) -> list[str]:
     rc = _zshrc()
     if rc.is_file():
         text = rc.read_text(encoding="utf-8")
-        kept = [ln for ln in text.splitlines(keepends=True)
+        # The finalize line was appended after one blank line; both go.
+        kept = [ln for ln in text.replace(f"\n\n{_FINALIZE_LINE}\n", "\n").splitlines(keepends=True)
                 if "# ailocal-configure" not in ln and "# ailocal-finalize" not in ln]
         if "".join(kept) != text:
             if not dry:

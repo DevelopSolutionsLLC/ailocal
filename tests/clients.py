@@ -211,7 +211,7 @@ def removal() -> None:
                "AILOCAL_RUNTIMES": str(b / "data/runtimes")}
         with patch.dict(os.environ, env), patch.object(C, "backup", lambda p: True):
             lines = C.remove_client_writes()
-        check(rc.read_text() == "export FOO=1\n\n" and not (cop / "instructions" / "ailocal.instructions.md").exists()
+        check(rc.read_text() == "export FOO=1\n" and not (cop / "instructions" / "ailocal.instructions.md").exists()
               and set(json.loads((cop / "mcp-config.json").read_text())["mcpServers"]) == {"agent", "mine"}
               and json.loads((vs / "mcp.json").read_text())["servers"] == {}
               and json.loads((vs / "chatLanguageModels.json").read_text()) == [{"name": "other", "vendor": "v"}]

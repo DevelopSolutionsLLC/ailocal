@@ -589,7 +589,8 @@ def cmd_teardown(argv: list[str]) -> int:
     if remove_images:
         print("    • All pulled Docker images")
     print(f"\n  Your configuration in {policy.config_root()} and the model store are NOT touched.")
-    print("  To rebuild: ailocal install, then ailocal clients for ~/.zshrc, VS Code and OpenCode.\n")
+    print("  To rebuild: ailocal install, then ailocal clients for ~/.zshrc, VS Code and OpenCode,")
+    print("  and ailocal docker apply for the Docker Desktop settings.\n")
     if not _confirm("Proceed?"):
         print("Aborted.")
         return 1  # declined is not done: a script must not read it as success

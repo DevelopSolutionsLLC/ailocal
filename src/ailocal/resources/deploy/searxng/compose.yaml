@@ -61,6 +61,9 @@ services:
       # limiter (server.limiter: false does that) — see the file's header.
       - ./deploy/searxng/limiter.toml:/etc/searxng/limiter.toml:ro
       - searxng_cache:/var/cache/searxng
+    # The image declares a volume here; each new container would leave one behind.
+    tmpfs:
+      - /etc/searxng
     healthcheck:
       test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/healthz"]
       interval: 15s

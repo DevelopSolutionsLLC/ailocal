@@ -19,7 +19,7 @@ from pathlib import Path
 
 from ailocal import policy as _pc, runtime
 from ailocal.guidance import render as render_guidance
-from ailocal.report import ok, step, warn  # noqa: F401
+from ailocal.report import dim, ok, step, warn  # noqa: F401
 
 # Paths come from policy. No staging copy: a second generated file can be stale.
 PROFILES_DIR   = _pc.profiles_dir()
@@ -883,7 +883,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     ok("model_catalog.json") if regen_catalog(models) else warn("catalog skipped")
     vscode = regen_vscode(models)
     if vscode is not None:
-        ok("VS Code native models + guidance" if vscode else "VS Code provider not configured")
+        (ok if vscode else dim)("VS Code native models + guidance" if vscode else "VS Code provider not configured")
     ok("claude/settings.json") if regen_claude_settings(models, clients) else warn("claude settings skipped")
     ok("configure.zsh (claude slots)") if regen_configure_zsh(models, clients) else warn("configure.zsh slots skipped")
     ok("integration-contract.json (for Cadence)") if write_integration_contract(models) else warn("contract skipped")
