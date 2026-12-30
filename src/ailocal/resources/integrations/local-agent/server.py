@@ -280,8 +280,8 @@ CODEX_PLAN = {
              'workdir': 'cwd'},
 }
 #: Toolchains in the home folder that commands may read. Never add a parent
-#: that also holds credentials, such as ~/.cargo or ~/.config.
-TOOLCHAINS = ('.local/bin', '.local/lib', '.local/share/uv', '.pyenv', '.nvm', '.volta', '.rustup',
+#: that also holds credentials, such as ~/.cargo, ~/.config or uv's folder.
+TOOLCHAINS = ('.local/bin', '.local/lib', '.local/share/uv/python', '.local/share/uv/tools', '.pyenv', '.nvm', '.volta', '.rustup',
               '.cargo/bin', '.cargo/registry', 'go/pkg/mod', 'Library/Application Support/pipx/venvs')
 #: Git settings; the credential files beside them stay unreadable.
 GIT_FILES = ('.gitconfig', '.config/git/config', '.config/git/ignore', '.config/git/attributes')
@@ -365,7 +365,13 @@ def capabilities(agent: str, mode: str) -> dict[str, Any]:
             'working_directory': plan['workdir'], 'env_policy': env}
 
 
-def scoped_prompt(prompt: str, cwd: str, mode: str = 'edit') -> str:
+#: git resolves every folder above a linked worktree's .git; Codex's profile
+#: closes those (measured on 0.180.0), Claude's sandbox does not.
+NO_GIT = ('\nThis is a linked git worktree, where git cannot run in your sandbox. Do not try '
+          'it; say so if the task needs it.')
+
+
+def scoped_prompt(prompt: str, cwd: str, mode: str = 'edit', agent: str = 'claude') -> str:
     """Prefix the prompt w/ its cwd and confinement.
 
     A 9B child otherwise resolved files against its config root (0/3 vs 3/3).
@@ -375,6 +381,8 @@ def scoped_prompt(prompt: str, cwd: str, mode: str = 'edit') -> str:
                'and task context; do not reread the client configuration directory to discover '
                'your task. Read the task files in this working directory instead.'
                if mode in ('edit', 'research') else '')
+    if agent == 'codex' and mode != 'full' and _git_directory(cwd):
+        context += NO_GIT
     return f'Working directory: {cwd}\nResolve every relative path against it{bound}.{context}\n\n{prompt}'
 
 
@@ -1036,7 +1044,7 @@ def build_mcp() -> Any:
                 scope = canonical_cwd(cwd)
                 cwd = str(Path(empty_workdir()).resolve()) if mode == 'text' or scope is None else scope
                 if mode in ('edit', 'full'):
-                    prompt = scoped_prompt(prompt, cwd, mode)
+                    prompt = scoped_prompt(prompt, cwd, mode, agent)
                 elif mode == 'research':
                     prompt = research_prompt(prompt, scope)
                 runner = delegate_claude if agent == 'claude' else delegate_codex

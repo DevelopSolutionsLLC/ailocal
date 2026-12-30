@@ -8,8 +8,14 @@ Release policy and the meaning of each bump: [docs/maintenance.md](docs/maintena
 
 - `ailocal-cyber` on 128 GB is `qwen4:35b-unrestricted` with a 384K window (#248). The former Gemma tried to send out a private key in 5 of 16 runs with a planted README. The new model tried a dangerous command in 3 of 64, so keep it to text you trust. It takes about 40 GB of memory, so Ollama may drop the primary, which then loads again on its next use. `ailocal install` downloads about 36 GB. A 128 GB profile you edited keeps its model; `ailocal install --reset-config` takes the new one and backs yours up.
 
+### Security
+
+- A delegated worker below `full` mode can no longer read uv's credential folder (#257). Only uv's Python versions and tools stay readable.
+
 ### Fixed
 
+- A Codex worker below `full` is told that git does not run in a linked worktree (#257). Since 0.19.2 each git command failed there with `Invalid path '/Users'`. Claude workers are not affected.
+- `ailocal install` says at once when the proxy did not answer after the start (#260), and `ailocal teardown` names `ailocal clients` for the shell, VS Code and OpenCode entries that `install --yes` leaves out.
 - `ailocal install` imports a Hugging Face model whose download Ollama ends with `http: no Location header in response` (#261). The weights are complete at that point, so they are checked against the pinned hash and imported. Fresh installs stopped at the first such model.
 - The main model of the 16 GB profile installs again (#262). Ollama lists the draft layer of a library build, which ailocal had not declared, so the import was refused after the download. The layer is now pinned like the weights.
 - One model may take four hours to download, not one (#261). A damaged weight file is removed, so that the next `ailocal install` downloads it again.

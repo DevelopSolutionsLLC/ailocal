@@ -1501,7 +1501,9 @@ def cmd_install(argv: list[str]) -> int:
     step("Pulling pinned Docker images")
     try:
         runtime.compose("pull")
-        runtime.cmd_start([])
+        if runtime.cmd_start([]):
+            warn("The proxy did not answer yet; the models are installed next and the check at the end decides. "
+                 "Its messages: docker logs ailocal-litellm")
     except subprocess.SubprocessError:
         warn("Docker rollout failed; installation is incomplete. "
              "Resolve the Docker error above, then re-run ailocal install.")

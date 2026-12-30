@@ -133,6 +133,8 @@ class Contract(unittest.TestCase):
         (trees / 'fake').mkdir()
         shutil.copy(trees / 'tree/.git', trees / 'fake/.git')
         self.assertEqual([S._git_directory(str(trees / n)) for n in ('tree', 'fake', 'repo')], [[str(trees / 'repo/.git')], [], []])
+        self.assertEqual([S.NO_GIT in S.scoped_prompt('p', str(trees / n), 'edit', agent) for n, agent in (('tree', 'codex'), ('tree', 'claude'), ('repo', 'codex'))], [True, False, False])
+        self.assertNotIn('.local/share/uv', S.TOOLCHAINS)   # it holds uv's credentials (#257)
         root = policy.deployed_client_root() / 'codex'
         if not shutil.which('codex') or not (root / 'config.toml').is_file() or sys.platform != 'darwin':
             self.skipTest('codex, its worker root or macOS Seatbelt unavailable')
