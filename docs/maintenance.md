@@ -70,7 +70,7 @@ The measurement drivers default to a 900-second wall-clock budget (`--time-budge
 The rule for every chat backend a profile selects.
 
 1. **Require evidence beyond format conversion.** Prefer originals (an official Ollama library tag or the author's own build) or documented optimized builds: calibrated NVFP4 with `global_scale`, vendor QAT checkpoints, calibrated GGUF with working MTP, or MLX quantized on the Mac from pinned originals that passes the next rule. A prebuilt GGUF through Ollama's native Hugging Face registry is eligible when its identity, calibration/MTP evidence and native trial are recorded. When a built-in renderer/parser is required, `source` declares the native pull/create recipe and expected weight SHA-256; a separate MTP head uses `draft_model`/`draft_sha256` and is attached through `draft_files`, then the importer requires the `DRAFT` line and a successful load; that recipe converts no tensors. Changing format alone is not an enhancement.
-2. **MLX where the same Mac proves it.** An MLX build (`-mlx`, NVFP4, MXFP) replaces the GGUF when a same-model GGUF comparison on the same machine shows it at least as fast, and at least as accurate over all recorded accuracy runs together, and one conversation grown past 200K tokens (or the role's window, if smaller) ends without a runner crash. A shipped profile records it in the tag's `model_guidance` evidence as a `[REAL]` sentence containing `same-model GGUF comparison`.
+2. **MLX where the same Mac proves it.** An MLX build (`-mlx`, NVFP4, MXFP) replaces the GGUF when a same-model GGUF comparison on the same machine shows it at least as fast, and at least as accurate over all recorded accuracy runs together, including recall of every fact planted in a conversation grown past 200K tokens (or the role's window, if smaller), and that conversation ends without a runner crash. A shipped profile records it in the tag's `model_guidance` evidence as a `[REAL]` sentence containing `same-model GGUF comparison`.
 3. **GGUF otherwise.** Shipped profiles keep it for Qwen4 because one pull installs it, while the MLX build needs the 114 GB of original weights. The GGUF runner honours `OLLAMA_KV_CACHE_TYPE=q8_0`; the MLX runner ignores it. No shipped chat role declares the patched runtime.
 
 ### MLX from original weights
@@ -89,12 +89,28 @@ The rule for every chat backend a profile selects.
 | Single tool calls, thinking off, 5 rounds of 24 | 100/120 | 108/120 |
 | Single tool calls, thinking off, temperature 0 | 4/4 | 3/4 |
 | Time for a round of 24 calls, thinking high | 43 to 70 s | 15 to 18 s |
+| Codes recalled 102K tokens deep, thinking off, 2 conversations | 10/10 | 9/10 |
+| Codes recalled 224K tokens deep, thinking off, 2 conversations | 22/22 | 17/22 |
 
-The MLX build answered 11 of 11 recall questions while one conversation grew to 223,814 tokens, reused 101,790 of 101,795 tokens after a rewind, and read a fresh 220,509-token prompt in 239 s without the crash in [ollama#20594](https://github.com/ollama/ollama/issues/20594). It held 38 GB at that depth. Claude Code, Codex and OpenCode each completed a three-turn session with tool calls, recall and an image. The rounds repeat eight requests and mostly returned the same answers, so they are not independent samples. With thinking off both builds sometimes answered from invention instead of calling the tool. Repository-scale accuracy is unmeasured. `draft_num_predict` from 1 to 8 changes nothing on the MLX runner.
+The MLX build fails the recall part of the rule: with one code planted per 20K tokens and each asked for by number, it returned another code of the same conversation. An easier test missed this, because it asked for one code per step, from three steps back, and scored 11 of 11. With thinking high, one conversation gave 29 of 32 over four depths from 102K to 224K tokens, and confused the same code at each of the last three. The build reused 101,790 of 101,795 tokens after a rewind, and read a fresh 220,509-token prompt in 239 s without the crash in [ollama#20594](https://github.com/ollama/ollama/issues/20594). It held 38 GB at that depth. Claude Code, Codex and OpenCode each completed a three-turn session with tool calls, recall and an image. The rounds repeat eight requests and mostly returned the same answers, so they are not independent samples. With thinking off both builds sometimes answered from invention instead of calling the tool. Repository-scale accuracy is unmeasured. `draft_num_predict` from 1 to 8 changes nothing on the MLX runner.
+
+[REAL 2026-12-30, 128 GB M5 Max, Ollama 0.40.25, 393,216-token window] The mxfp8 build of the same originals does not replace the GGUF there either:
+
+| | GGUF Q4_K_M | MLX mxfp8 |
+|---|---|---|
+| Read a long prompt | 1,890 tok/s | 2,875 tok/s |
+| Write, thinking off | 76 tok/s | 83 tok/s |
+| Return to a conversation after an unload | 26.0 s | 17.1 s |
+| Codes recalled 224K tokens deep, thinking off, 2 conversations | 22/22 | 19/22 |
+| Codes recalled 366K tokens deep, thinking off, 2 conversations | 36/36 | 29/36 |
+
+With `OLLAMA_NUM_PARALLEL` above 1, concurrent Qwen4 requests on the MLX runner can read each other's context ([ollama#20402](https://github.com/ollama/ollama/issues/20402)).
 
 [REAL 2026-12-30, the same M3 Max, one run each] oMLX 0.8.9 with a 4-bit build of the same originals read 1,327 tokens/s against 1,289 for the Ollama MLX build, and wrote 82 against 88 on prose, 152 against 113 on code and 96 against 80 after a 41K-token prompt. ailocal stays on Ollama: the gain is limited to writing, oMLX labels itself alpha, and it would be a second inference server to secure and update. Its accuracy is unmeasured.
 
 [REAL 2026-12-30, 32 GB M2 Pro, Ollama 0.40.26, the same tasks, one run each] No MLX build of Qwen3.5 9B replaces `qwen3.5:9b-calibrated-mtp`, which scored 11/12 on coding: `9b-mtp-nvfp4` scored 7/12, `9b-mlx` 8/12, and `9b-mxfp8` 10/12 while reading 25% slower.
+
+[REAL 2026-12-30, the same M2 Pro, one run each] `gemma4:26b` does not replace it either. On five repository tasks through OpenCode it passed 17 of 31 hidden tests against 15, with opposite strengths: it ended one task after reading the files without an edit. It wrote 33 tokens/s against 18 and scored 12/12 against 11/12 on the small coding tasks. It answered 4 of 7 recall questions in a conversation grown to 142K tokens, and a rewind to 102K tokens read the whole prompt again in 437 s.
 
 ### Inline completion
 
