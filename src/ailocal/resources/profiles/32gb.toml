@@ -108,7 +108,7 @@ weaknesses = ["coding evidence is a bounded suite, not repository-scale work", "
 # One guide per exact backend, shared by all capability aliases using it.
 [model_guidance."qwen3.5:9b-calibrated-mtp"]
 input_modalities = ["text", "image"]
-name = "Qwen3.5 9B calibrated MTP (GGUF)"
+name = "Qwen 3.5 9B"
 summary = "Unsloth imatrix-calibrated Q4_K_M with an embedded native MTP layer and image input, thinking off, greedy sampling; verify generated code with real tests."
 prompting = ["Give one bounded coding change, exact input/output requirements and acceptance examples; include only relevant files.", "Use native tools to inspect, edit and run unchanged tests. Return exact failures for at most two repair attempts, then report the unresolved issue.", "Request the needed output format explicitly.", "Treat output-limit truncation as incomplete; do not repeat full repository context or claim tests passed without running them."]
 limitations = ["Small fixtures do not establish repository-scale accuracy or full-window retrieval quality.", "Calibration and MTP optimize inference; they do not add training-data knowledge or establish universal accuracy parity.", "Physical 32 GB fit is a mapped-weight estimate from the 128 GB host, not a measurement on 32 GB hardware."]
@@ -117,7 +117,7 @@ sources = ["https://huggingface.co/unsloth/Qwen3.5-9B-MTP-GGUF/tree/9716a636ee4b
 
 [model_guidance."qwen3.5:9b-unrestricted-mtp"]
 input_modalities = ["text", "image"]
-name = "Qwen3.5 9B unrestricted MTP (GGUF)"
+name = "Qwen 3.5 9B Unrestricted"
 summary = "Publisher-labeled uncensored GGUF with Unsloth imatrix metadata and an embedded MTP layer, thinking off, greedy sampling; native Qwen rendering preserves client compatibility."
 prompting = ["Give one bounded coding change, exact input/output requirements and acceptance examples; include only relevant files.", "Use native tools to inspect, edit and run unchanged tests. Return exact failures for at most two repair attempts, then report the unresolved issue.", "Request the needed output format explicitly.", "Treat output-limit truncation as incomplete; do not repeat full repository context or claim tests passed without running them.", "Unrestricted behavior is not evidence of coding or factual accuracy; verify edits and claims with actual tools."]
 limitations = ["Not measured for instructions hidden in files and web pages. The unrestricted model of the 64 and 128 GB profiles followed them, so give this one only text you trust, or a confined session.", "Short fixtures do not establish repository-scale accuracy or full-window retrieval quality.", "MTP accelerates decoding; calibration and QAT do not establish additional training-data knowledge.", "This replaces the earlier Opus-distilled weights; their training and quality evidence do not transfer.", "The publisher label does not independently establish the uncensoring method or universal non-refusal."]
@@ -125,7 +125,7 @@ evidence = "[REAL] The reviewed native target SHA-256 2d1019622dd398ba68d17cd786
 sources = ["https://huggingface.co/localslm/Qwen3.5-9B-MTP-Uncensored/tree/2d76f180895809e97ea55c524bca2236de7a0e26", "https://huggingface.co/Qwen/Qwen3.5-9B#best-practices"]
 
 [model_guidance."qwen2.5-coder:1.5b-base"]
-name = "Qwen2.5-Coder 1.5B base"
+name = "Qwen 2.5 Coder 1.5B"
 summary = "Fill-in-the-middle autocomplete only; send a FIM-formatted prompt, never a chat request."
 prompting = ["Format the request as <|fim_prefix|>prefix<|fim_suffix|>suffix<|fim_middle|>; the proxy drops a separate suffix field.","Send as much surrounding prefix and suffix as the 3,968-token input allows; context, not instructions, is what improves a completion.","Stop at the end of the line or block the editor needs; temperature 0.1 keeps suggestions stable."]
 limitations = ["A base model: it follows no instructions and has no system prompt, so pre-prompting does not improve it.","Apache-2.0.","Exact-match fidelity on single-line infill is low at this size; treat suggestions as drafts."]

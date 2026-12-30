@@ -17,7 +17,7 @@ from harness import Suite
 from ailocal import clients, opencode, opencode_setup as setup, policy, remote, runtime
 
 MODELS = {"ailocal-primary": {"max_input_tokens": 100, "max_output": 20, "supports_function_calling": True,
-                              "selection": "qwen4:35b"}}
+                              "label": "Qwen 4 35B"}}
 KEY = "sk-fixture"
 
 
@@ -67,7 +67,7 @@ def fresh(suite):
             {"baseURL": "http://127.0.0.1:4999/v1", "apiKey": f"{{file:{key}}}"},
             "ailocal · here (this Mac)",
             {"limit": {"context": 120, "input": 100, "output": 20}, "capabilities": {"tools": True},
-             "name": "qwen4:35b · primary", "releaseDate": "2099-12-31"}, False, KEY, 0o600)
+             "name": "ailocal-primary · Qwen 4 35B", "releaseDate": "2099-12-31"}, False, KEY, 0o600)
     suite.check(first == want and len(removed) == 4 and not left,
                 "a new Mac gets the pinned release, the proxy, its real model's name and limits, no keyless online "
                 "provider and a primary that OpenCode falls back to, with the key "
@@ -163,7 +163,7 @@ def others():
         setup.remove()
         got["removed"] = settings()
     return got == {"added": {"m3": "ailocal · m3", "m2": "ailocal · m2", "ailocal": "ailocal · here (this Mac)"},
-                   "entry": (True, "qwen4:35b · primary", False), "offline": (True, True), "invalid": True, "own": True, "shared": True,
+                   "entry": (True, "ailocal-primary · Qwen 4 35B", False), "offline": (True, True), "invalid": True, "own": True, "shared": True,
                    "adopted": True, "removed": {"mine": 1}}, got
 
 

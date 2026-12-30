@@ -224,6 +224,8 @@ def gen_role_block(role: str, info: dict) -> str:
     mi += [
         f"      max_input_tokens: {_g['max_input_tokens']}",
         f"      max_output_tokens: {max_out}",
+        # Another Mac's ailocal shows this name in OpenCode's list.
+        f"      display_name: {json.dumps(_pc.model_name(info, info.get('guidance', {})), ensure_ascii=False)}",
     ]
     header = (f"  # {mn(role)} — {_pc.capability_description(info, info.get('guidance', {}))}"
               f" ({backend})\n" if desc else "")
@@ -442,7 +444,7 @@ def regen_catalog(models: dict[str, dict]) -> bool:
                                  "reasoning": info.get("reasoning"), **guide})])
         entries.append({
             "slug": mn(name),
-            "display_name": mn(name),
+            "display_name": _pc.capability_label(mn(name), _pc.model_name(info, guide)),
             "description": _pc.capability_description(info, guide),
             "base_instructions": instr,
             "shell_type": "shell_command",
@@ -552,7 +554,8 @@ def claude_picker_rows(models: dict[str, dict]) -> list[dict[str, str]]:
     `replaceBuiltInOptions: true` hides the built-in and gateway-discovered
     rows (code.claude.com/docs/en/settings-reference#modelpicker, 2.1.242+).
     """
-    return [{"model": mn(name), "label": mn(name),
+    return [{"model": mn(name),
+             "label": _pc.capability_label(mn(name), _pc.model_name(info, info.get("guidance", {}))),
              "description": _pc.capability_description(info, info.get("guidance", {}))}
             for name, info in models.items()]
 

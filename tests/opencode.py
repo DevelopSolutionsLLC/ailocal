@@ -154,7 +154,7 @@ def main():
             patch.object(generation, "load_models_yaml", return_value=profile):
         entries = opencode.model_entries(opencode.local_models())
     suite.check(entries == {"ailocal-primary": {"limit": {"context": 120, "input": 100, "output": 20},
-                                                "capabilities": {"tools": True}, "name": "qwen4:35b · primary"}},
+                                                "capabilities": {"tools": True}, "name": "ailocal-primary · qwen4:35b"}},
                 "a full install offers the active profile's chat roles with their models' names and limits", repr(entries))
     return suite.report()
 

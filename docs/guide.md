@@ -52,7 +52,7 @@ On a Mac without OpenCode settings, ailocal also sets these defaults, which are 
 
 | Setting | Effect |
 |---|---|
-| `model` | sessions start on `ailocal-primary`; `/models` lists the others by model and role, for example `qwen4:35b-unrestricted · primary` |
+| `model` | sessions start on `ailocal-primary`; `/models` lists the others by alias and model, for example `ailocal-cyber · Spellbreak Qwen 4 35B Unrestricted` |
 | `policies` | hides OpenCode's free online models, which need no sign-in. `"policies": []` shows them |
 | `plugins` | hides OpenCode's own list of Ollama models. It offers the same models with Ollama's default window: 32,768 tokens instead of 163,840 on a 32 GB Mac (2026-12-24) |
 | `update` | turns off OpenCode's update notice; a new ailocal release brings the next tested version |

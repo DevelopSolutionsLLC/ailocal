@@ -512,9 +512,19 @@ def _validate_guidance(data: dict) -> None:
             raise ProfileError(PROFILE_SCHEMA_INVALID, "model_guidance sources require HTTPS")
 
 
+def model_name(section: dict, guide: dict) -> str:
+    """Return the readable name of the model behind a role."""
+    return guide.get("name") or str(section.get("active", ""))
+
+
+def capability_label(alias: str, name: str) -> str:
+    """Return `<alias> · <model name>`, the entry of every client's list."""
+    return f"{alias} · {name}"
+
+
 def capability_description(section: dict, guide: dict) -> str:
     """Return `<role> — <model name>, <N>K ctx` for every client surface."""
-    model = guide.get("name") or str(section.get("active", ""))
+    model = model_name(section, guide)
     total = geometry(section.get("context_input"), section.get("max_output"))["total_context"]
     return f"{section.get('role')} — {model}, {total // 1024}K ctx"
 

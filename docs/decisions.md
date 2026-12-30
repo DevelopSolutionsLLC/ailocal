@@ -260,13 +260,13 @@ Accepted 2026-12-24 (#238).
 
 **Revisit if** OpenCode reads limits from Ollama's running configuration, or its settings accept a CA file.
 
-## 027 OpenCode's list names the model and the machine
+## 027 Every model list names the model, and OpenCode's the machine
 
 Accepted 2026-12-30 (#265).
 
 **Context.** Every ailocal gateway serves the same aliases, so OpenCode's list showed several entries called `ailocal-primary`. A second gateway typed into the settings by hand had wrong limits after its profile changed.
 
-**Decision.** An entry is named `<selection> · <role>` and its group `ailocal · <machine>`. The selection comes from the active profile here, and from `/model/info` on another gateway. `AILOCAL_PEERS` lists the other gateways. ailocal writes one provider for each, with this machine's own key file, and refreshes it at every start. It owns only providers that use this key file and carry its name; one typed by hand is replaced only when `AILOCAL_PEERS` names it.
+**Decision.** An entry is named `<alias> · <model>` and its group `ailocal · <machine>`, for example `ailocal-cyber · Spellbreak Qwen 4 35B Unrestricted` in `ailocal · m3`. The model's readable name is `model_guidance.name` in the profile. The proxy serves it as `display_name` in `/model/info`, where another gateway's ailocal reads it; a release without that field shows the selection name. Claude Code, Codex and VS Code use the same label. `AILOCAL_PEERS` lists the other gateways. ailocal writes one provider for each, with this machine's own key file, and refreshes it at every start. It owns only providers that use this key file and carry its name; one typed by hand is replaced only when `AILOCAL_PEERS` names it.
 
 **Online models.** The shipped default still hides OpenCode's free online provider, and an empty `policies` list is kept as the user's choice. OpenCode 2.6.1 has no error for a default model that it cannot resolve: it takes the last session's model, then the newest one. The local primary is therefore dated 2099-12-31. In a scratch profile whose default model did not exist, OpenCode chose a free online model without that date and the local primary with it ([REAL] 2026-12-30). The date does not help when the last session was online.
 

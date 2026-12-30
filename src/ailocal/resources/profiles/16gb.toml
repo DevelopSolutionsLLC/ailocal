@@ -114,7 +114,7 @@ weaknesses = ["a second model beside the primary - a cold load on first use", "c
 # One guide per exact backend, shared by all capability aliases using it.
 [model_guidance."qwen3.5:4b-mtp"]
 input_modalities = ["text", "image"]
-name = "Qwen3.5 4B MTP"
+name = "Qwen 3.5 4B"
 summary = "Qwen3.5 4B native MTP GGUF, thinking off, greedy sampling: keep tasks bounded and verify edits with real tools."
 prompting = ["Give one bounded coding change, exact input/output requirements and acceptance examples; include only relevant files.", "Use native tools to inspect, edit and run unchanged tests. Return exact failures for at most two repair attempts, then report the unresolved issue.", "Request the needed output format explicitly.", "Treat output-limit truncation as incomplete; do not repeat full repository context or claim tests passed without running them."]
 limitations = ["Guidance is a starting point, not a measured guarantee of coding correctness.", "Physical 16 GB fit is a mapped-weight estimate, not a measurement on 16 GB hardware."]
@@ -122,7 +122,7 @@ evidence = "[REAL] 2026-11-05, 128 GB M-series host, stock Ollama 0.40.14, think
 sources = ["https://ollama.com/library/qwen3.5:4b-mtp-q4_K_M", "https://huggingface.co/Qwen/Qwen3.5-4B#best-practices"]
 
 [model_guidance."qwen2.5-coder:1.5b-base"]
-name = "Qwen2.5-Coder 1.5B base"
+name = "Qwen 2.5 Coder 1.5B"
 summary = "Fill-in-the-middle autocomplete only; send a FIM-formatted prompt, never a chat request."
 prompting = ["Format the request as <|fim_prefix|>prefix<|fim_suffix|>suffix<|fim_middle|>; the proxy drops a separate suffix field.","Send as much surrounding prefix and suffix as the 3,968-token input allows; context, not instructions, is what improves a completion.","Stop at the end of the line or block the editor needs; temperature 0.1 keeps suggestions stable."]
 limitations = ["A base model: it follows no instructions and has no system prompt, so pre-prompting does not improve it.","Apache-2.0.","Exact-match fidelity on single-line infill is low at this size; treat suggestions as drafts."]
@@ -131,7 +131,7 @@ sources = ["https://ollama.com/library/qwen2.5-coder:1.5b-base","https://hugging
 
 [model_guidance."qwen3.5:4b-unrestricted-mtp"]
 input_modalities = ["text", "image"]
-name = "Qwen3.5 4B unrestricted MTP"
+name = "Qwen 3.5 4B Unrestricted"
 summary = "Unrestricted Qwen3.5 4B calibrated GGUF with embedded MTP, thinking off, greedy sampling; unrestricted output is not evidence of accuracy."
 prompting = ["Give one bounded coding change, exact input/output requirements and acceptance examples; include only relevant files.", "Use native tools to inspect, edit and run unchanged tests. Return exact failures for at most two repair attempts, then report the unresolved issue.", "Request the needed output format explicitly.", "Treat output-limit truncation as incomplete; do not repeat full repository context or claim tests passed without running them.", "Unrestricted behavior is not evidence of coding or factual accuracy; verify edits and claims with actual tools."]
 limitations = ["Not measured for instructions hidden in files and web pages. The unrestricted model of the 64 and 128 GB profiles followed them, so give this one only text you trust, or a confined session.", "This replaces the earlier Opus-distilled build; no Opus-distillation or additional training-dataset enhancement is established for these weights.","The publisher labels it uncensored; comprehensive refusal behavior and general coding accuracy have not been independently established.","The source weight hash is enforced before native alias creation. Ollama's built-in Qwen renderer/parser handles client system messages that the raw GGUF Jinja template rejects; no weights or client history are rewritten.","Physical 16 GB fit is a mapped-weight estimate; full-window use, vision and repository-scale native-client editing remain unverified."]

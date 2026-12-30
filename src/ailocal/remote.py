@@ -319,11 +319,15 @@ def discover_peer(origin: str, key: str) -> dict[str, dict[str, Any]]:
         name = entry.get("model_name") if isinstance(entry, dict) else None
         if not isinstance(name, str) or name not in models:
             continue
-        upstream = entry.get("litellm_params")
-        model = upstream.get("model") if isinstance(upstream, dict) else None
-        selection = re.sub(r"^ollama(_chat)?/", "", str(model))
-        if policy.selection_name_error(selection) is None:
-            models[name]["selection"] = selection
+        label = entry["model_info"].get("display_name")
+        if not isinstance(label, str) or not label.isprintable() or not 0 < len(label) <= 80:
+            # Releases before 0.20.0 serve only the backend's own name.
+            upstream = entry.get("litellm_params")
+            model = upstream.get("model") if isinstance(upstream, dict) else None
+            label = re.sub(r"^ollama(_chat)?/", "", str(model))
+            if policy.selection_name_error(label):
+                continue
+        models[name]["label"] = label
     # A profile without a fast role serves that alias as a copy of the primary.
     if models.get("ailocal-fast") == models["ailocal-primary"]:
         del models["ailocal-fast"]

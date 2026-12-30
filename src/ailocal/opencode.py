@@ -50,8 +50,8 @@ def model_entries(models: dict[str, dict[str, Any]], *, newest: bool = False) ->
         entries[name] = {"limit": {"context": limits["total_context"],
                                    "input": admission, "output": output},
                          "capabilities": {"tools": tools}}
-        if info.get("selection"):
-            entries[name]["name"] = f"{info['selection']} · {name.removeprefix('ailocal-')}"
+        if info.get("label"):
+            entries[name]["name"] = policy.capability_label(name, info["label"])
     if "ailocal-primary" not in entries:
         raise ValueError("OpenCode needs ailocal-primary")
     if newest:
@@ -249,5 +249,6 @@ def local_models() -> dict[str, dict[str, Any]]:
         limits = policy.geometry(info.get("context_input"), info.get("max_output"))
         if limits["max_output"] is None:
             raise ValueError("local profile is missing output geometry")
-        models["ailocal-" + role] = {**limits, "supports_function_calling": True, "selection": info["active"]}
+        models["ailocal-" + role] = {**limits, "supports_function_calling": True,
+                                     "label": policy.model_name(info, info.get("guidance", {}))}
     return models

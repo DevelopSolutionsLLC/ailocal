@@ -70,13 +70,14 @@ def routing(suite: Suite) -> None:
     models = remote.advertised_geometry(aliases, {"data": rows})
     repeated = rejected(remote.advertised_geometry, aliases, {"data": rows * 2})
     peers = []
-    for model, second in (("ollama_chat/qwen4:35b", fast), ("openai/Some-Model", PRIMARY)):
-        served = [{**row, "model_info": info, "litellm_params": {"model": model}}
+    for model, label, second in (("ollama_chat/qwen4:35b", None, fast), ("ollama_chat/qwen4:35b", "Qwen 4 35B", fast),
+                                 ("openai/Some-Model", "two\nlines", PRIMARY)):
+        served = [{**row, "model_info": info | {"display_name": label}, "litellm_params": {"model": model}}
                   for row, info in zip(rows, (PRIMARY, second))]
         with patch.object(remote, "_documents", return_value=(aliases, {"data": [None, {"model_name": []}, *served]})):
-            peers.append({name: entry.get("selection") for name, entry in remote.discover_peer(ORIGIN, "sk-x").items()})
-    # The second gateway hides its model's name and copies the primary as fast.
-    named = peers == [dict.fromkeys(aliases, "qwen4:35b"), {"ailocal-primary": None}]
+            peers.append({name: entry.get("label") for name, entry in remote.discover_peer(ORIGIN, "sk-x").items()})
+    # The last gateway names nothing usable and copies the primary as fast.
+    named = peers == [dict.fromkeys(aliases, "qwen4:35b"), dict.fromkeys(aliases, "Qwen 4 35B"), {"ailocal-primary": None}]
     arguments = remote.codex_arguments(ORIGIN, models)
     # Codex parses each override as TOML, so the test does too.
     codex = tomllib.loads("\n".join(arguments[1::2]))

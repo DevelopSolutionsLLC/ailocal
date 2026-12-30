@@ -424,7 +424,7 @@ def vscode_provider_document(existing: list, models: dict) -> list:
             continue  # FIM is an API capability, not a picker model.
         geometry = policy.geometry(info.get("context_input"), info.get("max_output"))
         model = {"id": "ailocal-" + role,
-                 "name": policy.capability_description(info, info.get("guidance", {})),
+                 "name": policy.capability_label("ailocal-" + role, policy.model_name(info, info.get("guidance", {}))),
                  "url": BASE_URL.rstrip("/") + "/v1/chat/completions",
                  "toolCalling": True,
                  "vision": "image" in info.get("guidance", {}).get("input_modalities", ["text"]),
