@@ -3,12 +3,16 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
+import socket
+import subprocess
 import tempfile
 import urllib.request
 import zipfile
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 from . import opencode, policy, version_policy
 from .report import ok, warn
@@ -21,8 +25,8 @@ DEFAULTS: dict[str, Any] = {
     "update": "disable",
     # Ollama's own list offers the same models without the profile's limits.
     "plugins": ["-opencode.provider.ollama"],
-    # OpenCode answers from this keyless online provider, without saying so,
-    # when it cannot resolve the default model.
+    # OpenCode can answer from this keyless online provider without saying so.
+    # An empty list is the user's choice to see it, and is kept.
     "policies": [{"action": "provider.use", "resource": "opencode", "effect": "deny"}]}
 
 
@@ -115,12 +119,65 @@ def install() -> bool:
     return True
 
 
+def host() -> str:
+    """Return this Mac's own name; the network can change `gethostname`."""
+    try:
+        found = subprocess.run(["/usr/sbin/scutil", "--get", "LocalHostName"],
+                               capture_output=True, text=True, timeout=5).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        found = ""
+    return (found or socket.gethostname().split(".")[0]).lower()
+
+
+def _provider(name: str, origin: str, models: dict[str, Any]) -> dict[str, Any]:
+    return {"name": f"{PROVIDER} · {name}", "package": opencode.PACKAGE,
+            "settings": {"baseURL": origin + "/v1", "apiKey": f"{{file:{key_path()}}}"}, "models": models}
+
+
 def provider() -> dict[str, Any]:
     """Render the proxy and the active profile's limits as a provider."""
     from . import runtime
-    return {"name": PROVIDER, "package": opencode.PACKAGE,
-            "settings": {"baseURL": runtime.proxy_url() + "/v1", "apiKey": f"{{file:{key_path()}}}"},
-            "models": opencode.model_entries(opencode.local_models())}
+    return _provider(f"{host()} (this Mac)", runtime.proxy_url(),
+                     opencode.model_entries(opencode.local_models(), newest=True))
+
+
+def _shares_key(entry: Any) -> bool:
+    """Return whether a provider reads ailocal's own key file."""
+    found = entry.get("settings") if isinstance(entry, dict) else None
+    return isinstance(found, dict) and found.get("apiKey") == f"{{file:{key_path()}}}"
+
+
+def _written(known: dict[str, Any]) -> list[str]:
+    """Return the providers that ailocal wrote for other gateways."""
+    return [name for name, entry in known.items() if name != PROVIDER and _shares_key(entry)
+            and str(entry.get("name")).startswith(f"{PROVIDER} · ")]
+
+
+def peers(known: dict[str, Any], key: str) -> dict[str, Any]:
+    """Render a provider for each other gateway in `AILOCAL_PEERS`.
+
+    One that does not answer keeps its last entry.
+    """
+    from . import remote, runtime
+    found: dict[str, Any] = {}
+    here = host()
+    for value in re.split(r"[\s,]+", runtime.env_value("AILOCAL_PEERS").strip()):
+        if not value:
+            continue
+        name = value
+        try:
+            origin = remote.gateway_origin(value)
+            name = (urlsplit(origin).hostname or value).split(".")[0]
+            if name == here:
+                continue
+            if name in (PROVIDER, *found) or name in known and not _shares_key(known[name]):
+                raise ValueError("another provider in the settings has this name")
+            found[name] = _provider(name, origin, opencode.model_entries(remote.discover_peer(origin, key)))
+        except ValueError as error:
+            warn(f"OpenCode's models of {name} were not updated: {error}")
+            if name not in found and name in _written(known):
+                found[name] = known[name]
+    return found
 
 
 def _read() -> dict[str, Any]:
@@ -182,7 +239,9 @@ def configure(*, adopt: bool) -> bool:
         remote.write_private(key_path(), key)
     # Without these a reinstall reopens OpenCode's keyless online provider.
     earlier = {} if PROVIDER in known else _removed()
-    merged = {**({} if existing else DEFAULTS), **earlier, **data, "providers": {**known, PROVIDER: block}}
+    gone = _written(known)
+    providers = {**{k: v for k, v in known.items() if k not in gone}, **peers(known, key.decode()), PROVIDER: block}
+    merged = {**({} if existing else DEFAULTS), **earlier, **data, "providers": providers}
     if merged != data:
         clients.backup(path)
         ok(f"OpenCode offers the local models: {path}")
@@ -195,7 +254,17 @@ def configure(*, adopt: bool) -> bool:
     if merged != data or rotated:
         _write(merged)
     removed_path().unlink(missing_ok=True)
+    if adopt and not _online_blocked(merged):
+        print("  OpenCode also lists its free online models. A session on one sends your prompts and files there;\n"
+              "  the model name under the prompt is the only sign. The guide shows how to block them.")
     return True
+
+
+def _online_blocked(data: dict[str, Any]) -> bool:
+    rules = data.get("policies")
+    return isinstance(rules, list) and any(
+        isinstance(rule, dict) and rule.get("effect") == "deny" and rule.get("resource") in ("*", "opencode")
+        for rule in rules)
 
 
 def remedy() -> str:
@@ -265,12 +334,14 @@ def remove(dry: bool = False) -> list[str]:
     path = settings_path()
     if configured():
         data = _read()
-        data["providers"].pop(PROVIDER)
+        gone = [*_written(data["providers"]), PROVIDER]
+        for name in gone:
+            data["providers"].pop(name)
         # Only a file ailocal created holds this entry beside the provider.
         created = data.get("plugins") == DEFAULTS["plugins"]
         kept = {k: v for k, v in data.items()
                 if (v or k != "providers") and not (created and v == DEFAULTS.get(k))}
-        if str(kept.get("model", "")).startswith(PROVIDER + "/"):
+        if str(kept.get("model", "")).split("/")[0] in gone:
             kept.pop("model")
         taken = {k: v for k, v in data.items() if k not in kept and k != "providers"}
         if not dry:
@@ -283,7 +354,7 @@ def remove(dry: bool = False) -> list[str]:
                 _write(kept)
             else:
                 path.unlink()
-        lines.append(f"{verb} the {PROVIDER} provider from {path}")
+        lines.append(f"{verb} {', '.join(gone)} from the providers in {path}")
     elif _unreadable():
         lines.append(f"KEPT {path}: not plain JSON; delete its {PROVIDER} provider yourself")
     if _owned(link()):

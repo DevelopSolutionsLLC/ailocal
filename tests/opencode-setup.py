@@ -14,9 +14,10 @@ from pathlib import Path
 from unittest.mock import patch
 
 from harness import Suite
-from ailocal import clients, opencode, opencode_setup as setup, policy, runtime
+from ailocal import clients, opencode, opencode_setup as setup, policy, remote, runtime
 
-MODELS = {"ailocal-primary": {"max_input_tokens": 100, "max_output": 20, "supports_function_calling": True}}
+MODELS = {"ailocal-primary": {"max_input_tokens": 100, "max_output": 20, "supports_function_calling": True,
+                              "selection": "qwen4:35b"}}
 KEY = "sk-fixture"
 
 
@@ -41,6 +42,7 @@ def machine(version="2.6.1", tamper=False):
                 patch.object(opencode, "local_models", return_value=MODELS), \
                 patch.object(runtime, "proxy_url", return_value="http://127.0.0.1:4999"), \
                 patch.object(clients, "_master_key", return_value=KEY), \
+                patch.object(setup, "host", return_value="here"), patch.object(runtime, "env_value", return_value=""), \
                 contextlib.redirect_stdout(io.StringIO()) as said:
             yield root, bin_ / "opencode", said
 
@@ -55,17 +57,20 @@ def fresh(suite):
         data, text = settings(), setup.settings_path().read_text()
         provider = data["providers"]["ailocal"]
         key = setup.key_path()
-        limits = provider["models"]["ailocal-primary"]["limit"]
+        primary = provider["models"]["ailocal-primary"]
         defaults = {k: v for k, v in data.items() if k != "providers"} == setup.DEFAULTS
         first = (done, opencode.installed_version(), command.readlink() == setup.binary(), defaults,
-                 provider["settings"], limits, KEY in text, key.read_text(), key.stat().st_mode & 0o777)
+                 provider["settings"], provider["name"], primary, KEY in text, key.read_text(), key.stat().st_mode & 0o777)
         removed = setup.remove()
         left = [str(p.relative_to(root)) for p in root.rglob("*opencode*") if ".bak." not in p.name and p.is_file()]
     want = (True, "2.6.1", True, True,
             {"baseURL": "http://127.0.0.1:4999/v1", "apiKey": f"{{file:{key}}}"},
-            {"context": 120, "input": 100, "output": 20}, False, KEY, 0o600)
+            "ailocal · here (this Mac)",
+            {"limit": {"context": 120, "input": 100, "output": 20}, "capabilities": {"tools": True},
+             "name": "qwen4:35b · primary", "releaseDate": "2099-12-31"}, False, KEY, 0o600)
     suite.check(first == want and len(removed) == 4 and not left,
-                "a new Mac gets the pinned release, the proxy, its limits and no keyless online provider, with the key "
+                "a new Mac gets the pinned release, the proxy, its real model's name and limits, no keyless online "
+                "provider and a primary that OpenCode falls back to, with the key "
                 "only in a private file, and removal leaves nothing", repr((first, removed, left)))
 
 
@@ -73,7 +78,7 @@ def reinstalled():
     """Return whether removal and a new install give the same settings."""
     same = []
     for change in ({"permissions": [{"action": "shell", "resource": "*", "effect": "ask"}]},
-                   {"model": "ailocal/ailocal-cyber"}, {}):
+                   {"model": "ailocal/ailocal-cyber"}, {"policies": []}, {}):
         with machine() as (root, _, _said):
             setup.setup(adopt=False)
             path = setup.settings_path()
@@ -91,7 +96,9 @@ def reinstalled():
             setup.remove()
             setup.removed_path().write_text("no json")
             same[-1] += (setup.setup(adopt=True),)
-    return same == [(False, False, True, True, False, True)] * 3, same
+    # An empty list is the user's own choice, so removal leaves it in place.
+    want = [(False, chosen, True, True, False, True) for chosen in (False, False, True, False)]
+    return same == want, same
 
 
 def existing(suite):
@@ -115,12 +122,46 @@ def existing(suite):
         commented = (setup.setup(adopt=True), real.read_text().startswith("{ // comment"))
     again = reinstalled()
     suite.check(beside == untouched[:1] + (False,) and untouched == (False, True) and adopted and merged == mine
-                and ours["name"] == "ailocal" and back == (True, True) and commented == (False, True) and private
+                and ours["name"].startswith("ailocal") and back == (True, True) and commented == (False, True) and private
                 and again[0],
                 "existing settings, in either file, gain only the provider and only on request; removal restores them; "
                 "a new install then puts back what removal took out, the rule against online models included; "
                 "a backup is as private as its original; "
                 "a file with comments is left alone", repr((beside, untouched, adopted, merged, back, commented, private, again)))
+
+
+def others():
+    """Return what the providers of other gateways become, step by step."""
+    got = {}
+    typed = {"name": "m3", "settings": {"baseURL": "https://m3.lan:4443/v1"}, "models": {}}
+    with machine() as (_, _, said), patch.object(runtime, "env_value") as peers, \
+            patch.object(remote, "discover_peer", return_value=MODELS) as gateway:
+        peers.return_value = "https://here.lan:4443 https://m3.lan:4443,https://m2.lan:4443"
+        setup.setup(adopt=False)
+        found = settings()["providers"]
+        key = {"apiKey": found["ailocal"]["settings"]["apiKey"]}
+        got["added"] = {name: entry["name"] for name, entry in found.items()}
+        got["entry"] = (found["m3"]["settings"] == typed["settings"] | key,
+                        found["m3"]["models"]["ailocal-primary"]["name"], "releaseDate" in str(found["m3"]))
+        gateway.side_effect = ValueError("gateway connection failed")
+        setup.refresh()
+        got["offline"] = (settings()["providers"] == found, "m3 were not updated" in said.getvalue())
+        peers.return_value = ""
+        for name, entry in (("own", typed), ("shared", typed | {"settings": typed["settings"] | key})):
+            data = settings()
+            data["providers"]["m3"] = entry
+            setup.settings_path().write_text(json.dumps(data))
+            setup.refresh()
+            got[name] = settings()["providers"].get("m3") == entry and "m2" not in settings()["providers"]
+        peers.return_value, gateway.side_effect = "https://m3.lan:4443", None
+        setup.refresh()
+        got["adopted"] = settings()["providers"]["m3"] == found["m3"]
+        setup.settings_path().write_text(json.dumps(settings() | {"model": "m3/ailocal-primary", "mine": 1}))
+        setup.remove()
+        got["removed"] = settings()
+    return got == {"added": {"m3": "ailocal · m3", "m2": "ailocal · m2", "ailocal": "ailocal · here (this Mac)"},
+                   "entry": (True, "qwen4:35b · primary", False), "offline": (True, True), "own": True, "shared": True,
+                   "adopted": True, "removed": {"mine": 1}}, got
 
 
 def running(suite):
@@ -148,8 +189,10 @@ def running(suite):
         got["commented"] = ("no longer plain JSON" in said.getvalue(), any("KEPT" in line for line in setup.remove()))
     want = {"unchanged": True, "key only": (True, "sk-rotated"), "read-only": True, "port": "http://127.0.0.1:5000/v1",
             "commented": (True, True)}
-    suite.check(got == want, "a start passes a new key or port to a running OpenCode, and warns instead of failing on "
-                "a read-only directory, a bad profile or a commented file", repr(got))
+    peers = others()
+    suite.check(got == want and peers[0], "a start passes a new key or port to a running OpenCode, and warns instead of "
+                "failing on a read-only directory, a bad profile or a commented file; it lists the gateways in "
+                "AILOCAL_PEERS, keeps one that is offline, and leaves a provider typed by hand alone", repr((got, peers[1])))
 
 
 def foreign(suite):

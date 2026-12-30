@@ -69,13 +69,21 @@ def routing(suite: Suite) -> None:
     rows = [{"model_name": "ailocal-primary", "model_info": PRIMARY}, {"model_name": "ailocal-fast", "model_info": fast}]
     models = remote.advertised_geometry(aliases, {"data": rows})
     repeated = rejected(remote.advertised_geometry, aliases, {"data": rows * 2})
+    peers = []
+    for model, second in (("ollama_chat/qwen4:35b", fast), ("openai/Some-Model", PRIMARY)):
+        served = [{**row, "model_info": info, "litellm_params": {"model": model}}
+                  for row, info in zip(rows, (PRIMARY, second))]
+        with patch.object(remote, "_documents", return_value=(aliases, {"data": served})):
+            peers.append({name: entry.get("selection") for name, entry in remote.discover_peer(ORIGIN, "sk-x").items()})
+    # The second gateway hides its model's name and copies the primary as fast.
+    named = peers == [dict.fromkeys(aliases, "qwen4:35b"), {"ailocal-primary": None}]
     arguments = remote.codex_arguments(ORIGIN, models)
     # Codex parses each override as TOML, so the test does too.
     codex = tomllib.loads("\n".join(arguments[1::2]))
     provider = codex["model_providers"]["ailocal"]
     environment = remote.claude_environment(ORIGIN, "sk-fixture", models)
     settings = remote.claude_settings(models)
-    suite.check(set(arguments[::2]) == {"-c"} and codex["model_provider"] == "ailocal"
+    suite.check(named and set(arguments[::2]) == {"-c"} and codex["model_provider"] == "ailocal"
                 and codex["openai_base_url"] == provider["base_url"] == ORIGIN + "/v1"
                 and provider["env_key"] == "AILOCAL_REMOTE_KEY"
                 and codex["shell_environment_policy"] == {"ignore_default_excludes": False,

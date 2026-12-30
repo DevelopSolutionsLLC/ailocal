@@ -25,10 +25,15 @@ VERSION = "2.6.1"
 ARCHIVE_URL = f"https://github.com/anomalyco/opencode/releases/download/v{VERSION}/opencode-darwin-arm64.zip"
 ARCHIVE_SHA256 = "9e7a7088b10584442031523d6881a105f9b8cf290ff2dab3bb1f28ee1876c7b9"
 PACKAGE = "@opencode/ai/providers/openai-compatible"
+#: OpenCode starts on its newest model when it cannot resolve the default one.
+NEWEST = "2099-12-31"
 
 
-def model_entries(models: dict[str, dict[str, Any]]) -> dict[str, Any]:
-    """Render the chat aliases with their verified limits."""
+def model_entries(models: dict[str, dict[str, Any]], *, newest: bool = False) -> dict[str, Any]:
+    """Render the chat aliases with their verified limits.
+
+    `newest` dates the primary so that OpenCode falls back to it, not online.
+    """
     entries: dict[str, Any] = {}
     for name in ("ailocal-primary", "ailocal-fast", "ailocal-cyber"):
         if name not in models:
@@ -45,8 +50,12 @@ def model_entries(models: dict[str, dict[str, Any]]) -> dict[str, Any]:
         entries[name] = {"limit": {"context": limits["total_context"],
                                    "input": admission, "output": output},
                          "capabilities": {"tools": tools}}
+        if info.get("selection"):
+            entries[name]["name"] = f"{info['selection']} · {name.removeprefix('ailocal-')}"
     if "ailocal-primary" not in entries:
         raise ValueError("OpenCode needs ailocal-primary")
+    if newest:
+        entries["ailocal-primary"]["releaseDate"] = NEWEST
     return entries
 
 
@@ -240,5 +249,5 @@ def local_models() -> dict[str, dict[str, Any]]:
         limits = policy.geometry(info.get("context_input"), info.get("max_output"))
         if limits["max_output"] is None:
             raise ValueError("local profile is missing output geometry")
-        models["ailocal-" + role] = {**limits, "supports_function_calling": True}
+        models["ailocal-" + role] = {**limits, "supports_function_calling": True, "selection": info["active"]}
     return models

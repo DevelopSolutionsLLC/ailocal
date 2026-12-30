@@ -8,6 +8,10 @@ Release policy and the meaning of each bump: [docs/maintenance.md](docs/maintena
 
 - `ailocal-cyber` on 128 GB is `qwen4:35b-unrestricted` with a 384K window (#248). The former Gemma tried to send out a private key in 5 of 16 runs with a planted README. The new model tried a dangerous command in 3 of 64, so keep it to text you trust. It takes about 40 GB of memory, so Ollama may drop the primary, which then loads again on its next use. `ailocal install` downloads about 36 GB. A 128 GB profile you edited keeps its model; `ailocal install --reset-config` takes the new one and backs yours up.
 
+- OpenCode's `/models` list names each entry after its real model and role, and each group after its Mac (#265).
+- `AILOCAL_PEERS` in `.env.local` adds the models of your other ailocal gateways to OpenCode's list, and keeps their names and limits current (#265).
+- With OpenCode's free online models shown (`"policies": []`), an unusable default model falls back to the local primary instead of an online model (#265). They stay hidden by default.
+
 ### Security
 
 - A delegated worker below `full` mode can no longer read uv's credential folder (#257). Only uv's Python versions and tools stay readable.
