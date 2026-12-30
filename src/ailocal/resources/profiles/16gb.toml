@@ -34,7 +34,7 @@ disk_gb = 10
 role = "Primary"
 active = "qwen3.5:4b-mtp"
 preferred = ["qwen3.5:4b-mtp"]
-source = {model = "qwen3.5:4b-mtp-q4_K_M", sha256 = "a9d0a3e1d8c91732a3812becd31f8d4a8ff57414903f226306069f0437e2ac50", renderer = "qwen3.5", parser = "qwen3.5"}
+source = {model = "qwen3.5:4b-mtp-q4_K_M", sha256 = "a9d0a3e1d8c91732a3812becd31f8d4a8ff57414903f226306069f0437e2ac50", renderer = "qwen3.5", parser = "qwen3.5", draft_model = "qwen3.5:4b-mtp-q4_K_M", draft_sha256 = "83ba6dc1b62e441fd679cbfdb1df0fac0e14231a34ac890e4295d6e792e5dea9"}
 draft_num_predict = 1
 stop = ["<|im_end|>", "<|im_start|>"]
 reasoning = false

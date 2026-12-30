@@ -207,38 +207,49 @@ def _record(model: str, source: dict) -> None:
     temporary.replace(path)
 
 
-def _pull(tag: str, sha256: str) -> bool:
+def _pull(tag: str, sha256: str, weights_suffice: bool = True) -> bool:
     """Pull `tag` and return whether Ollama lists it, or raise without its weights.
 
     Hugging Face sends small layers without a redirect, at which Ollama up to
     0.40.26 ends a pull (ollama#20912): the weights, its first layer, are then
     stored but unchecked and unlisted. RETIRE once the minimum Ollama has the fix.
+    `weights_suffice` is false for a tag whose other parts have no pin of their own.
     """
-    if not subprocess.run([policy.ollama_binary(), "pull", tag], timeout=3600).returncode:
-        return True
+    try:
+        if not subprocess.run([policy.ollama_binary(), "pull", tag], timeout=4 * 3600).returncode:
+            return True
+    except subprocess.TimeoutExpired:
+        print(f"  {tag} did not download within four hours; run `ailocal install` again", flush=True)
+        raise
     blob = policy.ollama_model_store() / "blobs" / f"sha256-{sha256}"
-    if not blob.is_file():
-        raise ValueError("the pull ended without the reviewed weights")
+    if not (weights_suffice and tag.startswith("hf.co/") and blob.is_file()):
+        raise ValueError("the pull ended without everything the model needs")
     print("  The pull ended after the weights; checking them against the reviewed pin", flush=True)
     with blob.open("rb") as stream:
-        if hashlib.file_digest(stream, "sha256").hexdigest() != sha256:
-            raise ValueError("stored weights differ from the reviewed pin")
+        intact = hashlib.file_digest(stream, "sha256").hexdigest() == sha256
+    if not intact:
+        # Ollama takes a stored file as good, so another pull would keep it.
+        blob.unlink()
+        print("  The stored weights were damaged and are removed; run `ailocal install` again", flush=True)
+        raise ValueError("stored weights differ from the reviewed pin")
     return False
 
 
 def _native(model: str, source: dict) -> bool:
     """Configure supported native rendering on a digest-checked GGUF pull."""
-    listed = {source["model"]: _pull(source["model"], source["sha256"])}
+    listed = {source["model"]: _pull(source["model"], source["sha256"], "projector_model" in source)}
     base = policy.ollama_url().rstrip("/")
 
     def call(path: str, body: dict) -> dict:
         _, raw = http_fetch(base + path, payload=body, timeout=180)
         return json.loads(raw)
 
+    own_drafts: list[str] = []
     if listed[source["model"]]:
-        shown = call("/api/show", {"model": source["model"]})
+        assets = _native_assets(call("/api/show", {"model": source["model"]}))
+        own_drafts = [Path(path).name.replace("-", ":", 1) for path in assets["DRAFT"]]
         expected = policy.ollama_model_store() / "blobs" / ("sha256-" + source["sha256"])
-        if _native_assets(shown)["FROM"][:1] != [str(expected)]:
+        if assets["FROM"][:1] != [str(expected)]:
             raise ValueError("native source weight digest differs from the reviewed pin")
     recipe = {"model": model, "renderer": source["renderer"], "parser": source["parser"],
               "stream": False}
@@ -256,9 +267,6 @@ def _native(model: str, source: dict) -> bool:
                     and (kind != "draft" or head_assets["DRAFT"] != [str(blob)])):
                 raise ValueError(f"native {kind} weight digest differs from the reviewed pin")
         attached[kind] = "sha256:" + source[f"{kind}_sha256"]
-    if "draft" in attached:
-        # Native GGUF attachment; reuses the digest-checked blob unrewritten.
-        recipe["draft_files"] = {"draft.gguf": attached["draft"]}
     if "projector" in attached or not listed[source["model"]]:
         # `files`, not `from`: binds target and reviewed projector by digest.
         recipe["files"] = {"model.gguf": "sha256:" + source["sha256"]}
@@ -266,6 +274,9 @@ def _native(model: str, source: dict) -> bool:
             recipe["files"]["mmproj.gguf"] = attached["projector"]
     else:
         recipe["from"] = source["model"]
+    # `from` keeps the source's own head, and Ollama cannot load the same one twice.
+    if "draft" in attached and not ("from" in recipe and attached["draft"] in own_drafts):
+        recipe["draft_files"] = {"draft.gguf": attached["draft"]}
     result = call("/api/create", recipe)
     if result.get("status") != "success":
         return False

@@ -37,10 +37,12 @@ def stopped_pulls() -> dict[str, bool]:
     pins = {name: hashlib.sha256(data).hexdigest() for name, data in parts.items()}
     recipe = {"model": "hf.co/fixture/model:w.gguf", "sha256": pins["weights"], "renderer": "qwen4", "parser": "qwen4",
               "projector_model": "hf.co/fixture/model:p.gguf", "projector_sha256": pins["picture part"]}
-    cases = {"reviewed weights, pull ended after them": parts, "pull ended before the weights": {},
-             "pull ended before the picture part": {"weights": b"w"}, "stored weights changed": {**parts, "weights": b"x"}}
+    bare = {key: value for key, value in recipe.items() if not key.startswith("projector")}
+    cases = {"reviewed weights, pull ended after them": (recipe, parts), "pull ended before the weights": (recipe, {}),
+             "pull ended before the picture part": (recipe, {"weights": b"w"}), "stored weights changed": (recipe, {**parts, "weights": b"x"}),
+             "picture part without a pin": (bare, parts), "not from Hugging Face": ({**recipe, "model": "fixture:q4"}, parts)}
     got, asked = {}, []
-    for label, stored in cases.items():
+    for label, (recipe, stored) in cases.items():
         with tempfile.TemporaryDirectory() as box, po(M.policy, "state_root", return_value=Path(box)), \
                 po(M.policy, "ollama_model_store", return_value=Path(box)), po(M.policy, "ollama_binary", return_value="ollama"), \
                 po(M, "verify_load", return_value=True), po(M.subprocess, "run", return_value=NS(returncode=1)), \
@@ -56,6 +58,8 @@ def stopped_pulls() -> dict[str, bool]:
                                               "".join(f"FROM {_blobs / ('sha256-' + pin)}\n" for pin in pins.values())}).encode())
             with po(M.urllib.request, "urlopen", side_effect=answer), quiet():
                 got[label] = bool(M.install("fixture:s", recipe)) and bool(M.current("fixture:s", recipe))
+            if label == "stored weights changed":
+                got["nothing damaged stays stored"] = not (blobs / f"sha256-{pins['weights']}").exists()
     made = [body["files"] for path, body in asked if path == "create"]
     got["only the checked files are used"] = made == [{"model.gguf": "sha256:" + pins["weights"],
                                                       "mmproj.gguf": "sha256:" + pins["picture part"]}]
@@ -102,7 +106,12 @@ def native_gguf():
         for label, (tag, recipe, modelfile) in cases.items():
             with daemon(modelfile), quiet():
                 got[label] = bool(M.install(tag, recipe)) and bool(M.current(tag, recipe))
-    want = {label: label.startswith("reviewed") for label in cases}
+        # A library build brings its own head: attached twice, the model does not load.
+        own = {**native, "draft_model": native["model"], "draft_sha256": "f" * 64}
+        with daemon(lambda m: f"FROM {target}\nDRAFT {head}\n") as asked, quiet():
+            got["reviewed head of the library build itself"] = bool(M.install("fixture:l", own)) and \
+                not any(b"draft_files" in call.args[0].data for call in asked.call_args_list)
+    want = {label: label.startswith("reviewed") for label in got}
     loads = checked_models()
     stopped = stopped_pulls()
     check(got == want and loads == {"busy reported": (0, ["idle:1b"]), "server silent": (0, ["busy:1b", "idle:1b"])}
