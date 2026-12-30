@@ -170,24 +170,6 @@ def _native_matches(shown: dict, source: dict) -> bool:
             and shown.get("parser") == source["parser"])
 
 
-def _parts_match(model: str, source: dict) -> bool:
-    """Return whether every pinned part of a split GGUF is what `model` holds.
-
-    `/api/show` names only the first part. Ollama stores the manifest as a
-    blob under the digest it reports for the tag, and that lists them all.
-    """
-    if "part_sha256" not in source:
-        return True
-    digest = (_digest(model) or "").removeprefix("sha256:")
-    try:
-        manifest = json.loads((policy.ollama_model_store() / "blobs" / f"sha256-{digest}").read_text())
-        parts = [layer["digest"] for layer in manifest["layers"]
-                 if layer["mediaType"] == "application/vnd.ollama.image.model"]
-    except (OSError, ValueError, KeyError, TypeError):
-        return False
-    return parts == ["sha256:" + part for part in (source["sha256"], *source["part_sha256"])]
-
-
 def current(model: str, source: dict) -> bool:
     """Return whether the installed `model` is this source's import.
 
@@ -207,7 +189,7 @@ def current(model: str, source: dict) -> bool:
     # Recheck bindings even for old receipts: they may predate a stricter check.
     try:
         _, raw = http_fetch(f"{policy.ollama_url().rstrip('/')}/api/show", payload={"model": model}, timeout=15)
-        return _native_matches(json.loads(raw), source) and _parts_match(model, source)
+        return _native_matches(json.loads(raw), source)
     except (Unreachable, ValueError):
         return False
 
@@ -240,8 +222,6 @@ def _native(model: str, source: dict) -> bool:
     expected = policy.ollama_model_store() / "blobs" / ("sha256-" + source["sha256"])
     if _native_assets(shown)["FROM"][:1] != [str(expected)]:
         raise ValueError("native source weight digest differs from the reviewed pin")
-    if not _parts_match(source["model"], source):
-        raise ValueError("native source weight parts differ from the reviewed pins")
     recipe = {"model": model, "renderer": source["renderer"], "parser": source["parser"],
               "stream": False}
     attached = {}
@@ -271,7 +251,7 @@ def _native(model: str, source: dict) -> bool:
     if result.get("status") != "success":
         return False
     created = call("/api/show", {"model": model})
-    if not (_native_matches(created, source) and _parts_match(model, source)):
+    if not _native_matches(created, source):
         raise ValueError("native alias did not retain its reviewed weights and rendering")
     # Alias owns the pinned blobs; drop the pull's manifest so `ollama list`
     # shows only policy names. Shared layers survive; `current()` checks alias.

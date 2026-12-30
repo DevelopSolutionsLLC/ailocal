@@ -30,32 +30,6 @@ check, po = S.check, patch.object
 quiet = lambda: contextlib.redirect_stdout(io.StringIO())  # noqa: E731
 
 
-def split_gguf() -> dict[str, bool]:
-    """Return which split-GGUF imports install; only the reviewed parts should (#248)."""
-    recipe = {"model": "fixture/split:latest", "sha256": "d" * 64, "part_sha256": ["b" * 64],
-              "renderer": "qwen4", "parser": "qwen4"}
-    layer = lambda c: {"mediaType": "application/vnd.ollama.image.model", "digest": "sha256:" + c * 64}  # noqa: E731
-    # (parts of the pull, parts of the alias); /api/show is the same in every case.
-    cases = {"reviewed parts": ("db", "db"), "changed second part": ("da", "da"), "missing second part": ("d", "d"),
-             "extra part": ("dba", "dba"), "create that drops a part": ("db", "d")}
-    got = {}
-    for label, held in cases.items():
-        with tempfile.TemporaryDirectory() as box, po(M.policy, "state_root", return_value=Path(box)), \
-                po(M.policy, "ollama_model_store", return_value=Path(box)), \
-                po(M.policy, "ollama_binary", return_value="ollama"), po(M, "verify_load", return_value=True), \
-                po(M.subprocess, "run", return_value=NS(returncode=0)), \
-                po(M, "_digest", side_effect=lambda m: ("1" if m == recipe["model"] else "2") * 64):
-            blobs = Path(box) / "blobs"
-            blobs.mkdir()
-            for digest, parts in zip("12", held):
-                (blobs / ("sha256-" + digest * 64)).write_text(json.dumps({"layers": [layer(c) for c in parts]}))
-            shown = json.dumps({"modelfile": f"FROM {blobs / ('sha256-' + 'd' * 64)}\n", "renderer": "qwen4",
-                                "parser": "qwen4", "status": "success"}).encode()
-            with po(M.urllib.request, "urlopen", side_effect=lambda *a, **k: io.BytesIO(shown)), quiet():
-                got[label] = bool(M.install("fixture:s", recipe)) and bool(M.current("fixture:s", recipe))
-    return got
-
-
 def native_gguf():
     S.section("native GGUF aliases bind the reviewed pins (#87)")
     native = {"model": "hf.co/fixture/model:weights.gguf", "sha256": "d" * 64, "renderer": "qwen3.5", "parser": "qwen3.5"}
@@ -95,11 +69,10 @@ def native_gguf():
         for label, (tag, recipe, modelfile) in cases.items():
             with daemon(modelfile), quiet():
                 got[label] = bool(M.install(tag, recipe)) and bool(M.current(tag, recipe))
-    got |= split_gguf()
-    want = {label: label.startswith("reviewed") for label in got}
+    want = {label: label.startswith("reviewed") for label in cases}
     loads = checked_models()
     check(got == want and loads == {"busy reported": (0, ["idle:1b"]), "server silent": (0, ["busy:1b", "idle:1b"])},
-          "only an alias whose weights, split parts, head and projector match the reviewed digests installs; install loads each "
+          "only an alias whose weights, head and projector match the reviewed digests installs; install loads each "
           "installed model to check it, except one that Ollama holds in memory (#260)",
           repr(({k: v for k, v in got.items() if v != want[k]}, loads)))
 

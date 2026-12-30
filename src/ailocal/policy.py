@@ -578,15 +578,9 @@ def _validate_role(role: str, cfg: object) -> None:
         draft_keys = {"draft_model", "draft_sha256"}
         projector_keys = {"projector_model", "projector_sha256"}
         native_ref = r"(?:hf\.co/[\w.-]+/[\w.-]+|(?:[\w-]+/)?[\w.-]+):[\w.-]+"
-        # Later parts of a split GGUF. A separate projector is attached by file,
-        # which names one weight file, so the two cannot be combined.
-        parts = source.get("part_sha256") if isinstance(source, dict) else None
-        split = parts is None or (
-            isinstance(parts, list) and bool(parts) and "projector_model" not in source
-            and all(isinstance(part, str) and re.fullmatch(r"[0-9a-f]{64}", part) for part in parts))
         # Draft head / projector: pulled tag + weight SHA-256, both or neither.
-        native = (isinstance(source, dict) and split
-                  and set(source) - {"part_sha256"} in (native_keys, native_keys | draft_keys,
+        native = (isinstance(source, dict)
+                  and set(source) in (native_keys, native_keys | draft_keys,
                                       native_keys | projector_keys,
                                       native_keys | draft_keys | projector_keys)
                   and isinstance(source["model"], str)
