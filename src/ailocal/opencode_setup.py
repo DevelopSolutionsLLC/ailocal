@@ -52,6 +52,19 @@ def key_path() -> Path:
     return policy.state_root().absolute() / "opencode.key"
 
 
+def removed_path() -> Path:
+    """Return the record of the entries that removal took out."""
+    return policy.state_root().absolute() / "opencode-removed.json"
+
+
+def _removed() -> dict[str, Any]:
+    try:
+        found = json.loads(removed_path().read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return found if isinstance(found, dict) else {}
+
+
 def _owned(path: Path) -> bool:
     return path.is_symlink() and path.readlink().is_relative_to(policy.opencode_root())
 
@@ -166,16 +179,21 @@ def configure(*, adopt: bool) -> bool:
     key = clients._master_key().encode()
     if rotated := not key_path().is_file() or key_path().read_bytes() != key:
         remote.write_private(key_path(), key)
-    merged = {**({} if existing else DEFAULTS), **data, "providers": {**known, PROVIDER: block}}
+    # Without these a reinstall reopens OpenCode's keyless online provider.
+    earlier = {} if PROVIDER in known else _removed()
+    merged = {**({} if existing else DEFAULTS), **earlier, **data, "providers": {**known, PROVIDER: block}}
     if merged != data:
         clients.backup(path)
         ok(f"OpenCode offers the local models: {path}")
-        if PROVIDER not in known and existing:
+        if earlier:
+            ok(f"Put back from before the removal: {', '.join(earlier)}")
+        elif PROVIDER not in known and existing:
             print(f"  Your default model is unchanged; choose {PROVIDER}/ailocal-primary with /models. "
                   "The guide shows how to block online models.")
     # A running OpenCode rereads the key only when its settings are written.
     if merged != data or rotated:
         _write(merged)
+    removed_path().unlink(missing_ok=True)
     return True
 
 
@@ -242,7 +260,7 @@ def remove_unlinked() -> None:
 def remove(dry: bool = False) -> list[str]:
     """Remove the release, the key copy and ailocal's settings."""
     verb, lines = "would remove" if dry else "removed", []
-    from . import clients
+    from . import clients, remote
     path = settings_path()
     if configured():
         data = _read()
@@ -253,8 +271,12 @@ def remove(dry: bool = False) -> list[str]:
                 if (v or k != "providers") and not (created and v == DEFAULTS.get(k))}
         if str(kept.get("model", "")).startswith(PROVIDER + "/"):
             kept.pop("model")
+        taken = {k: v for k, v in data.items() if k not in kept and k != "providers"}
         if not dry:
             clients.backup(path)
+            if taken and (kept or path.is_symlink() or taken != DEFAULTS):
+                removed_path().parent.mkdir(parents=True, exist_ok=True)
+                remote.write_private(removed_path(), json.dumps(taken, indent=2).encode())
             if kept or path.is_symlink():
                 _write(kept)
             else:

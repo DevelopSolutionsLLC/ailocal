@@ -69,6 +69,30 @@ def fresh(suite):
                 "only in a private file, and removal leaves nothing", repr((first, removed, left)))
 
 
+def reinstalled():
+    """Return whether removal and a new install give the same settings."""
+    same = []
+    for change in ({"permissions": [{"action": "shell", "resource": "*", "effect": "ask"}]},
+                   {"model": "ailocal/ailocal-cyber"}, {}):
+        with machine() as (root, _, _said):
+            setup.setup(adopt=False)
+            path = setup.settings_path()
+            before = settings() | change
+            path.write_text(json.dumps(before))
+            if not change:
+                path.rename(root / "dotfiles.json")
+                path.symlink_to(root / "dotfiles.json")
+            setup.remove(dry=True)
+            dry = setup.removed_path().exists()
+            setup.remove()
+            blocked = path.exists() and "policies" in settings()
+            same.append((dry, blocked, setup.setup(adopt=True), settings() == before, setup.removed_path().exists()))
+            setup.remove()
+            setup.removed_path().write_text("no json")
+            same[-1] += (setup.setup(adopt=True),)
+    return same == [(False, False, True, True, False, True)] * 3, same
+
+
 def existing(suite):
     mine = {"model": "ollama/x", "plugins": ["p"], "providers": {"mine": {"name": "m"}}}
     with machine() as (root, _, _said):
@@ -88,11 +112,14 @@ def existing(suite):
         private = {p.stat().st_mode & 0o777 for p in path.parent.glob("*.bak.*")} == {0o600}
         real.write_text('{ // comment\n "model": "x" }')
         commented = (setup.setup(adopt=True), real.read_text().startswith("{ // comment"))
+    again = reinstalled()
     suite.check(beside == untouched[:1] + (False,) and untouched == (False, True) and adopted and merged == mine
-                and ours["name"] == "ailocal" and back == (True, True) and commented == (False, True) and private,
+                and ours["name"] == "ailocal" and back == (True, True) and commented == (False, True) and private
+                and again[0],
                 "existing settings, in either file, gain only the provider and only on request; removal restores them; "
+                "a new install then puts back what removal took out, the rule against online models included; "
                 "a backup is as private as its original; "
-                "a file with comments is left alone", repr((beside, untouched, adopted, merged, back, commented, private)))
+                "a file with comments is left alone", repr((beside, untouched, adopted, merged, back, commented, private, again)))
 
 
 def running(suite):

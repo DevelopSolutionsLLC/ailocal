@@ -15,6 +15,7 @@ Release policy and the meaning of each bump: [docs/maintenance.md](docs/maintena
 ### Fixed
 
 - A Codex worker below `full` is told that git does not run in a linked worktree (#257). Since 0.19.2 each git command failed there with `Invalid path '/Users'`. Claude workers are not affected.
+- Removing and installing ailocal again keeps OpenCode's online models blocked (#263). Removal took out the rule, the default model and two more settings that ailocal had written, and `ailocal clients` did not put them back when the file held anything of yours. They are recorded and restored now.
 - `ailocal install` says at once when the proxy did not answer after the start (#260), and `ailocal teardown` names `ailocal clients` for the shell, VS Code and OpenCode entries that `install --yes` leaves out.
 - `ailocal install` imports a Hugging Face model whose download Ollama ends with `http: no Location header in response` (#261). The weights are complete at that point, so they are checked against the pinned hash and imported. Fresh installs stopped at the first such model.
 - The main model of the 16 GB profile installs again (#262). Ollama lists the draft layer of a library build, which ailocal had not declared, so the import was refused after the download. The layer is now pinned like the weights.
