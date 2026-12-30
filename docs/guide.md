@@ -253,4 +253,4 @@ Start with `ailocal check`: it names a fix for anything wrong and exits `0` heal
 - **`/workflows` does nothing.** Native Workflow is off by default; `AILOCAL_NATIVE_WORKFLOWS=1 claude-local`.
 - **An editable install raises `ModuleNotFoundError: ailocal`.** Either the `.pth` file is flagged `hidden` (`ls -lO .venv/lib/*/site-packages/*.pth`), which CPython skips: run with `PYTHONPATH=<repo>/src`; or `pyvenv.cfg` names an upgraded-away Python: recreate the venv.
 
-The 128 GB profile mirrors 64 GB policy and is only partly measured on 128 GB hardware; treat its numbers as provisional.
+The 128 GB profile uses the primary and fast models of the 64 GB profile and is only partly measured on 128 GB hardware; treat its numbers as provisional.

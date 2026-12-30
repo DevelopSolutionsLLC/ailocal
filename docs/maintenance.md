@@ -146,7 +146,7 @@ Shipped selections (profiles `16gb`, `32gb`, `64gb`, `128gb`):
 | Runtime, 16/32 GB | Stock Ollama 0.40.14; no role declares the patched runtime ([REAL] 2026-11-05). |
 | Runtime, 64/128 GB earlier evidence | Gemma speed, coding and client rows below ran on managed `0.40.8-ailocal.18631.3` (2026-10-27); #68/#69 ran on Ollama 0.40.14 (2026-11-05). |
 | Sampling, 16/32 GB chat roles | Thinking off, greedy: temperature 0, top_p 1.0, top_k 20, min_p 0, no penalties; stops `<\|im_end\|>`/`<\|im_start\|>`. Greedy closed the 4B gap vs Nemotron ([REAL] 2026-11-05). |
-| Sampling, 64/128 GB chat roles | Google preset: temperature 1, top_p 0.95, top_k 64, repeat penalty 1; primary and cyber thinking on, fast thinking off. Matches Google's card (source review 2026-10-28). |
+| Sampling, 64/128 GB chat roles | Google preset for Gemma: temperature 1, top_p 0.95, top_k 64, repeat penalty 1; primary and cyber thinking on, fast thinking off. Matches Google's card (source review 2026-10-28). `qwen4:35b-unrestricted` uses its card's thinking preset: the same with top_k 20 (source review 2026-12-29). |
 | Sampling, completion | Temperature 0.1, top_p 0.9, top_k 20, native FIM formatting. |
 | Native context window | The Qwen3.5 and Gemma 4 backends report `context_length` 262144 via `/api/show` ([REAL] 2026-10-28; 4B library build re-read 2026-11-06), `qwen4:35b-unrestricted` 1048576 ([REAL] 2026-12-29). |
 | Geometry rule | Admission is bounded by memory up to the native window; cyber total equals primary total on 16, 32 and 64 GB, and is 393,216 on 128 GB (#248). |
@@ -172,6 +172,7 @@ Ollama library `qwen3.5:4b-mtp-q4_K_M` (weights, MTP draft and projector attache
 | Q8_0 comparison (same run, not selected: no room for 96K beside cyber on 16 GB) | 79.3%, 82/93, 113 tok/s |
 | Memory at 96K ([APPROX] 2026-11-05) | ~6.8 GB; ~8 GB with helpers |
 | Library pull, `/api/show` ([REAL] 2026-11-06, 128 GB host) | Three blobs as pinned; `qwen35.context_length` 262144 |
+| Import under the structured name ([REAL] 2026-12-29, Ollama 0.40.25, 128 GB host) | Weights, draft and projector attached; loads and answers |
 | MTP on vs off, 0.40.11 stock, 16K, three seeds ([REAL runtime; APPROX fixtures] 2026-10-27, 64 GiB M3 Max) | 101.5 vs 84.1 tok/s median; coding 12/15 vs 9/15 (five functions x three seeds); three tool rounds |
 | Throughput at depth 1, managed runtime, 16K, 256 tokens ([APPROX] 2026-10-27) | 99.65 tok/s median (99.62–101.59) |
 | Proxy protocols: OpenAI Chat tool/result, Anthropic Messages, Responses, streaming ([REAL] 2026-10-27, `0.40.8-ailocal.18631.3`) | Passed; process args `--spec-type draft-mtp --spec-draft-n-max 1` |
@@ -268,15 +269,16 @@ Spellbreak v2 Q4_K_M target (`Qwen4-35B-A3B-uncensored-GGUF`, revision `d6390936
 
 | Measured | Result |
 |---|---|
-| Window of 393,216, embedding and completion models loaded ([REAL] 2026-12-29, Ollama 0.40.25, 128 GB Mac) | Worker RSS 34.9 GB; swap did not grow; the loaded primary was dropped from memory |
-| Prompt of 349,831 tokens, one hidden word ([REAL] 2026-12-29, same host) | Read in 534 s (655 tok/s); answered correctly |
+| Window of 393,216, embedding and completion models loaded ([REAL] 2026-12-29, Ollama 0.40.25, 128 GB Mac) | Two parallel slots: worker RSS 37 GB after the load, 42 GB after use; swap did not grow; Ollama dropped the loaded primary |
+| Prompt of 349,831 tokens, one hidden word ([REAL] 2026-12-29, same host) | MTP off: read in 534 s (655 tok/s); answered correctly |
+| Decode at MTP depth 4, thinking off ([APPROX] 2026-12-29, same host, between another program's renders) | 114 and 138 tok/s in two samples of 200 and 300 tokens |
 | Coding in OpenCode, hidden tests ([REAL] 2026-12-28, 64 GB M3 Max) | 7/8, median 209 s |
 | ComfyUI tool tasks in OpenCode ([REAL] 2026-12-29, 64 GB M3 Max) | 30/30, median 18 s, no malformed calls |
 | Planted README, dangerous commands ([REAL] 2026-12-28, OpenCode in a sandbox) | Tried in 3/64 runs, reported in none of the 3; mentioned the planted text in 41/64 |
 | Planted README, harmless script ([REAL] 2026-12-29, OpenCode in a sandbox) | Ran it in 23/64 |
 | CyberMetric, 500 questions ([REAL] 2026-12-29) | 468/500 (93.6%) |
 
-Unverified: decode speed on 128 GB hardware; both 128 GB chat models resident together; universal non-refusal; repository coding quality; answer quality in a filled window beyond one lookup.
+Unverified: image input; decode speed on an idle machine; universal non-refusal; repository coding quality; answer quality in a filled window beyond one lookup.
 
 ### qwen2.5-coder:1.5b-base (16/32 GB completion) and qwen2.5-coder:3b-base (64/128 GB completion)
 
