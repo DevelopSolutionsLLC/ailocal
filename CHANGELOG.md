@@ -7,7 +7,6 @@ Release policy and the meaning of each bump: [docs/maintenance.md](docs/maintena
 ### Changed
 
 - `ailocal-cyber` on 128 GB is `qwen4:35b-unrestricted` with a 384K window (#248). The former Gemma tried to send out a private key in 5 of 16 runs with a planted README. The new model tried a dangerous command in 3 of 64, so keep it to text you trust. It takes about 40 GB of memory, so Ollama may drop the primary, which then loads again on its next use. `ailocal install` downloads about 36 GB. A 128 GB profile you edited keeps its model; `ailocal install --reset-config` takes the new one and backs yours up.
-
 - The model lists of OpenCode, Claude Code, Codex and VS Code show each alias with its real model, for example `ailocal-cyber · Spellbreak Qwen 4 35B Unrestricted` (#265). OpenCode's groups also name the Mac. A profile that you edited keeps its own `model_guidance` names.
 - `AILOCAL_PEERS` in `.env.local` adds the models of your other ailocal gateways to OpenCode's list, and keeps their names and limits current (#265).
 - With OpenCode's free online models shown (`"policies": []`), an unusable default model falls back to the local primary instead of an online model, unless the last session was online (#265). They stay hidden by default.
@@ -27,6 +26,8 @@ Release policy and the meaning of each bump: [docs/maintenance.md](docs/maintena
 - One model may take four hours to download, not one (#261). A damaged weight file is removed, so that the next `ailocal install` downloads it again.
 
 ## v0.19.2 (2026-12-29, patch) — confined workers
+
+Not published on its own; v0.20.0 carries it.
 
 ### Security
 
