@@ -70,14 +70,14 @@ The measurement drivers default to a 900-second wall-clock budget (`--time-budge
 The rule for every chat backend a profile selects.
 
 1. **Require evidence beyond format conversion.** Prefer originals (an official Ollama library tag or the author's own build) or documented optimized builds: calibrated NVFP4 with `global_scale`, vendor QAT checkpoints, calibrated GGUF with working MTP, or MLX quantized on the Mac from pinned originals that passes the next rule. A prebuilt GGUF through Ollama's native Hugging Face registry is eligible when its identity, calibration/MTP evidence and native trial are recorded. When a built-in renderer/parser is required, `source` declares the native pull/create recipe and expected weight SHA-256; a separate MTP head uses `draft_model`/`draft_sha256` and is attached through `draft_files`, then the importer requires the `DRAFT` line and a successful load; that recipe converts no tensors. Changing format alone is not an enhancement.
-2. **MLX where the same Mac proves it.** An MLX build (`-mlx`, NVFP4, MXFP) replaces the GGUF when a same-model GGUF comparison on the same machine shows it faster and no more than one task behind on each accuracy set, and one conversation grown past 200K tokens (or the role's window, if smaller) ends without a runner crash. A shipped profile records it in the tag's `model_guidance` evidence as a `[REAL]` sentence containing `same-model GGUF comparison`.
+2. **MLX where the same Mac proves it.** An MLX build (`-mlx`, NVFP4, MXFP) replaces the GGUF when a same-model GGUF comparison on the same machine shows it at least as fast, and at least as accurate over all recorded accuracy runs together, and one conversation grown past 200K tokens (or the role's window, if smaller) ends without a runner crash. A shipped profile records it in the tag's `model_guidance` evidence as a `[REAL]` sentence containing `same-model GGUF comparison`.
 3. **GGUF otherwise.** Shipped profiles keep it for Qwen4 because one pull installs it, while the MLX build needs the 114 GB of original weights. The GGUF runner honours `OLLAMA_KV_CACHE_TYPE=q8_0`; the MLX runner ignores it. No shipped chat role declares the patched runtime.
 
 ### MLX from original weights
 
 `source = {"repository", "revision", "quantize", "renderer", "parser"}` in an operator's profile builds the MLX model on that Mac: the installer fetches the model files of the pinned commit, never code, checks each Git or LFS hash, runs `ollama create -q nvfp4` or `-q mxfp8`, confirms the renderer, the parser and a load, and deletes the originals. It refuses to download without room for the originals and the result, and a failed import keeps the originals for the next attempt and names their folder. The 114 GB of Qwen4 originals took 117 s to quantize to mxfp8 on the M3 Max. `tokenizer` names a subfolder that holds the tokenizer files the repository's top level lacks. Without `quantize`, renderer and parser, the snapshot is imported as it is. Prebuilt uncensored Qwen4 MLX repositories do not load in Ollama, which names the n-gram table differently.
 
-[REAL 2026-12-30, 64 GB M3 Max, Ollama 0.40.26, 262,144-token window, one run each] Same-model GGUF comparison for `qwen4:35b-unrestricted`, built from `spellbreak/Qwen4-35B-A3B-uncensored` at `18fdff75f84ff1a1a6d236a5d42ba0e83b601dec`:
+[REAL 2026-12-30, 64 GB M3 Max, Ollama 0.40.26, 262,144-token window, one run each unless the row says otherwise] Same-model GGUF comparison for `qwen4:35b-unrestricted`, built from `spellbreak/Qwen4-35B-A3B-uncensored` at `18fdff75f84ff1a1a6d236a5d42ba0e83b601dec`:
 
 | | GGUF Q4_K_M | MLX nvfp4 |
 |---|---|---|
@@ -85,10 +85,12 @@ The rule for every chat backend a profile selects.
 | Write, thinking off | 53 tok/s | 80 tok/s |
 | Return to that conversation after an unload | 52.7 s | 4.2 s |
 | Small coding tasks, temperature 0 | 11/12 | 11/12 |
-| Tool calls, thinking high, profile sampling | 24/24 in 56 s | 23/24 in 18 s |
-| Multi-step tool tasks | 4/4 | 3/4 |
+| Single tool calls, thinking high, 6 rounds of 24 | 144/144 | 143/144 |
+| Single tool calls, thinking off, 5 rounds of 24 | 100/120 | 108/120 |
+| Single tool calls, thinking off, temperature 0 | 4/4 | 3/4 |
+| Time for a round of 24 calls, thinking high | 43 to 70 s | 15 to 18 s |
 
-The MLX build answered 11 of 11 recall questions while one conversation grew to 223,814 tokens, reused 101,790 of 101,795 tokens after a rewind, and read a fresh 220,509-token prompt in 239 s without the crash in [ollama#20594](https://github.com/ollama/ollama/issues/20594). It held 38 GB at that depth. Claude Code, Codex and OpenCode each completed a three-turn session with tool calls, recall and an image. Repository-scale accuracy is unmeasured. `draft_num_predict` from 1 to 8 changes nothing on the MLX runner.
+The MLX build answered 11 of 11 recall questions while one conversation grew to 223,814 tokens, reused 101,790 of 101,795 tokens after a rewind, and read a fresh 220,509-token prompt in 239 s without the crash in [ollama#20594](https://github.com/ollama/ollama/issues/20594). It held 38 GB at that depth. Claude Code, Codex and OpenCode each completed a three-turn session with tool calls, recall and an image. The rounds repeat eight requests and mostly returned the same answers, so they are not independent samples. With thinking off both builds sometimes answered from invention instead of calling the tool. Repository-scale accuracy is unmeasured. `draft_num_predict` from 1 to 8 changes nothing on the MLX runner.
 
 [REAL 2026-12-30, the same M3 Max, one run each] oMLX 0.8.9 with a 4-bit build of the same originals read 1,327 tokens/s against 1,289 for the Ollama MLX build, and wrote 82 against 88 on prose, 152 against 113 on code and 96 against 80 after a 41K-token prompt. ailocal stays on Ollama: the gain is limited to writing, oMLX labels itself alpha, and it would be a second inference server to secure and update. Its accuracy is unmeasured.
 
