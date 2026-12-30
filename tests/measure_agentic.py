@@ -23,6 +23,7 @@ import urllib.error
 from datetime import datetime, timezone
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+from ailocal.checks.services import ollama_listener_pid  # noqa: E402
 from measure_geometry import (  # noqa: E402
     CHUNK, GIB, P, api, cli, engine_of, generate_cold, load_cold, measurement_budget,
     parser, positive, release_model, resident, versions,
@@ -86,10 +87,10 @@ def server_log():
 
     The launch agent redirects it, so ~/.ollama/logs goes stale.
     """
-    pid = subprocess.run(["pgrep", "-f", "ollama serve"], capture_output=True, text=True).stdout.split()
+    pid = ollama_listener_pid()
     if not pid:
         return None
-    for line in subprocess.run(["lsof", "-p", pid[0]], capture_output=True, text=True).stdout.splitlines():
+    for line in subprocess.run(["lsof", "-b", "-w", "-p", pid], capture_output=True, text=True).stdout.splitlines():
         if ".log" in line and " 2u " in line:
             path = pathlib.Path(line.split()[-1])
             return None if "(deleted)" in line or not path.is_file() else path

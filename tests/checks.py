@@ -194,12 +194,14 @@ def managed_ollama() -> None:
                  "daemon runs another executable": (str(link), [str(link), "serve"], app),
                  "no listener": (str(link), [str(link), "serve"], ""),
                  "dangling cask symlink": (str(link), [str(link), "serve"], str(real)),
+                 "settings of an older release": (str(link), [str(link), "serve"], str(real)),
                  "selected binary on 11434": (str(link), [str(link), "serve"], str(real))}
         got = {}
         for label, (selected, program, running) in cases.items():
             plist.unlink(missing_ok=True)
             if selected:
-                plist.write_bytes(plistlib.dumps({"ProgramArguments": program}))
+                held = {k: v for k, v in install._ollama_env().items() if label != "settings of an older release" or k != "OLLAMA_NO_CLOUD"} | {"OLLAMA_NUM_PARALLEL": "2", "OLLAMA_MODELS": "/other"}
+                plist.write_bytes(plistlib.dumps({"ProgramArguments": program, "EnvironmentVariables": held}))
             if label == "dangling cask symlink":
                 real.unlink()
             elif not real.exists():
@@ -209,7 +211,24 @@ def managed_ollama() -> None:
                     patch.object(S, "_listener_executable", return_value=running):
                 r = S.check_managed_ollama_runtime()
             got[label] = r.status if r.status is PASS or r.remediation == "ailocal install" else "no-remediation"
-    want = {label: FAIL for label in cases} | {"selected binary on 11434": PASS}
+        # A cask Ollama also needs this release's watcher (#258).
+        cask = Path(box).resolve() / "Caskroom/ollama/1.0/ollama"
+        (link := Path(box) / "cask-link").symlink_to(cask)
+        plist.write_bytes(plistlib.dumps({"ProgramArguments": [str(link), "serve"], "EnvironmentVariables": install._ollama_env()}))
+        real.unlink()
+        cask.parent.mkdir(parents=True)
+        cask.write_text("")
+        command = install.ollama_watch_command(str(link))
+        for label, held in (("no watcher", None), ("watcher of an older release", [*command[:2], "old", *command[3:]]), ("watcher not loaded", command), ("current watcher", command)):
+            if held:
+                plist.with_name("com.ailocal.ollama-watch.plist").write_bytes(plistlib.dumps({"ProgramArguments": held}))
+            with patch.object(S, "MANAGED_OLLAMA", plist), patch.object(P, "ollama_binary", return_value=str(link)), \
+                    patch.object(S, "_listener_executable", return_value=str(cask)), \
+                    patch.object(S, "_agent_loaded", return_value=label != "watcher not loaded"):
+                r = S.check_managed_ollama_runtime()
+            got[label] = r.status if r.status is PASS or r.remediation == "ailocal install" else "no-remediation"
+    want = {label: FAIL for label in cases} | {"selected binary on 11434": PASS, "no watcher": FAIL,
+                                               "watcher of an older release": FAIL, "watcher not loaded": FAIL, "current watcher": PASS}
 
     # A client connected to :11434 lists before the daemon in plain lsof (#132).
     def lsof_ps(*argv: str, timeout: float | None = None) -> str:
@@ -223,6 +242,7 @@ def managed_ollama() -> None:
     misreported = outdated_tools()
     check(got == want and not misreported,
           "only the selected Ollama binary listening on 11434 passes, anything else fails with `ailocal install`, "
+          "as does a cask Ollama whose watcher is missing, of another release or not loaded, "
           "and the models dir is the listener's; an Ollama below the minimum, any OpenCode but the required one and "
           "a shell without the launchers are named with their fix", repr((got, misreported)))
 

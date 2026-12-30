@@ -6,8 +6,13 @@ Writes only temp roots; never reaches this machine's Docker or Ollama.
 import contextlib
 import io
 import json
+import socket
+import subprocess
 import sys
 import tempfile
+import threading
+from concurrent.futures import ThreadPoolExecutor
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from types import SimpleNamespace as NS
 from unittest.mock import patch
@@ -92,8 +97,41 @@ def native_gguf():
                 got[label] = bool(M.install(tag, recipe)) and bool(M.current(tag, recipe))
     got |= split_gguf()
     want = {label: label.startswith("reviewed") for label in got}
-    check(got == want, "only an alias whose weights, split parts, head and projector match the reviewed digests installs",
-          repr({k: v for k, v in got.items() if v != want[k]}))
+    loads = checked_models()
+    check(got == want and loads == {"busy reported": (0, ["idle:1b"]), "server silent": (0, ["busy:1b", "idle:1b"])},
+          "only an alias whose weights, split parts, head and projector match the reviewed digests installs; install loads each "
+          "installed model to check it, except one that Ollama holds in memory (#260)",
+          repr(({k: v for k, v in got.items() if v != want[k]}, loads)))
+
+
+def checked_models():
+    """Return which installed models install loads to check them."""
+    roles = {name: {"model": f"{name}:1b"} for name in ("busy", "idle")}
+    replies = {"busy reported": {"return_value": (200, b'{"models": [{"name": "busy:1b"}]}')},
+               "server silent": {"side_effect": OSError("down")}}
+    got = {}
+    for label, reply in replies.items():
+        with po(I.policy, "ollama_binary", return_value="ollama"), po(I, "command_output", return_value="listed"), \
+                po(I.policy, "effective_summary", return_value={"roles": roles}), po(M, "http_fetch", **reply), \
+                po(I, "_installed_models", return_value={"busy:1b": 1.0, "idle:1b": 1.0}), \
+                po(M, "verify_load", return_value=True) as load, quiet():
+            got[label] = I.pull_models(), [c.args[0] for c in load.call_args_list]
+    return got
+
+
+def silent_start():
+    """Return exit code and success message of starts nothing answers."""
+    from ailocal import generation, opencode_setup, runtime, tls
+    got = {}
+    for label, (ready, lan, problem) in {"proxy silent": (False, "", ""), "sidecar silent": (True, "192.168.1.9", "no answer")}.items():
+        out = io.StringIO()
+        with tempfile.TemporaryDirectory() as box, po(runtime.policy, "state_root", return_value=Path(box)), \
+                po(runtime, "_require_tls", return_value=(lan, [])), po(runtime, "_preflight"), po(generation, "main", return_value=0), \
+                po(runtime, "_running", return_value=[]), po(runtime, "compose"), po(runtime, "_config_fingerprint", return_value="x"), \
+                po(runtime, "wait_ready", return_value=ready), po(tls, "url", return_value="https://lan"), po(tls, "probe", return_value=problem), \
+                po(tls, "trust_note", return_value="ca"), po(opencode_setup, "refresh"), po(I.time, "sleep"), contextlib.redirect_stdout(out):
+            got[label] = runtime.cmd_start([]), "ailocal is running" in out.getvalue()
+    return got
 
 
 def provenance():
@@ -123,8 +161,64 @@ def provenance():
           "a corrupt manifest licenses no overwrite", f"survived={survived} retired={retired} corrupt={corrupt}")
 
 
+def watched() -> dict[str, tuple]:
+    """Run the shipped ollama-watch with real curl against a server that hangs.
+
+    Each case gives (ended by SIGQUIT, kickstarted, requests made, output).
+    """
+    silent = socket.create_server(("127.0.0.1", 0))
+    healthy = ThreadingHTTPServer(("127.0.0.1", 0), BaseHTTPRequestHandler)  # answers 501
+    threading.Thread(target=healthy.serve_forever, daemon=True).start()
+    closed = socket.create_server(("127.0.0.1", 0))
+    refused = closed.getsockname()[1]
+    closed.close()
+
+    def watch(port: int, managed: bool = True, upgraded: bool = False, stubborn: bool = False):
+        with tempfile.TemporaryDirectory() as box:
+            root = Path(box).resolve()
+            # Exit 2 as Go does: dying of SIGQUIT shows a macOS crash dialog.
+            action = "signal.SIG_IGN" if stubborn else "lambda *_: os._exit(2)"
+            server = subprocess.Popen([sys.executable, "-c", f"import os, signal, time; signal.signal(signal.SIGQUIT, {action}); "
+                                       "print(1, flush=True); time.sleep(60)"], stdout=subprocess.PIPE)
+            assert server.stdout
+            server.stdout.readline()
+            reaper = threading.Thread(target=server.wait, daemon=True)
+            reaper.start()
+            for name in ("ollama", "llama-server"):
+                (root / name).touch(0o755)
+            (root / "link").symlink_to(root / "ollama")
+            running = root / ("old" if upgraded else "ollama")
+            fakes = {"lsof": f'case "$*" in *-tiTCP*) echo {server.pid};; *) echo "n{running}";; esac',
+                     "launchctl": f'[ "$1" = print ] && printf "\\tpid = {server.pid if managed else 1}\\n" || echo "$*" >> {root}/calls',
+                     "curl": f'echo x >> {root}/asked; exec /usr/bin/curl -s -o /dev/null -m 1 http://127.0.0.1:{port}/',
+                     "sleep": "exec /bin/sleep 1"}
+            for name, body in fakes.items():
+                (root / name).write_text(f"#!/bin/sh\n{body}\n")
+                (root / name).chmod(0o755)
+            env = {"PATH": f"{root}:/usr/bin:/bin", "AILOCAL_LSOF": f"{root}/lsof",
+                   "AILOCAL_LAUNCHCTL": f"{root}/launchctl", "AILOCAL_CURL": f"{root}/curl"}
+            done = subprocess.run(["/bin/sh", "-c", I.OLLAMA_WATCH, "ollama-watch", str(root / "link")],
+                                  env=env, capture_output=True, text=True, timeout=30)
+            quit_ = server.poll() == 2
+            server.kill()
+            reaper.join(5)
+            read = lambda name: (root / name).read_text() if (root / name).exists() else ""  # noqa: E731
+            return quit_, "kickstart -k" in read("calls"), len(read("asked").split()), done.stdout + done.stderr
+
+    hang, ok_port = silent.getsockname()[1], healthy.server_port
+    with ThreadPoolExecutor() as pool:
+        cases = {"frozen": (hang,), "healthy": (ok_port,), "refused": (refused,), "foreign": (hang, False),
+                 "upgraded": (hang, True, True), "stubborn": (hang, True, False, True)}
+        jobs = {name: pool.submit(watch, *args) for name, args in cases.items()}
+        got = {name: job.result() for name, job in jobs.items()}
+    silent.close()
+    healthy.shutdown()
+    healthy.server_close()
+    return got
+
+
 def activation():
-    S.section("Ollama activation")
+    S.section("Ollama activation and freeze watch")
     with tempfile.TemporaryDirectory() as box, po(I, "LA_DIR", Path(box)), po(I, "LOG_DIR", Path(box) / "logs"), \
             po(I, "_bootout"):
         (target := Path(box) / "com.ailocal.ollama.plist").write_bytes(b"previous")
@@ -137,35 +231,44 @@ def activation():
             except RuntimeError as e:
                 err = str(e)
         restored = target.read_bytes() == b"previous"
-    check("last exit code = 78" in err and "private-value" not in err and restored
+    got = watched()
+    wrong = {name: got[name] for name, want in {
+        "frozen": (True, False, 6), "stubborn": (False, True, 6), "healthy": (False, False, 1),
+        "refused": (False, False, 1), "foreign": (False, False, 0), "upgraded": (False, True, 0)}.items() if got[name][:3] != want}
+    check("last exit code = 78" in err and "private-value" not in err and restored and not wrong
           and any(c.args[:2] == ("launchctl", "bootstrap") for c in r.call_args_list),
-          "a failed activation reloads the previous agent and reports launchd state without its environment",
-          f"restored={restored} error={err}")
+          "a failed activation reloads the previous agent and reports launchd state without its environment; "
+          "ollama-watch restarts only a managed server that is frozen or upgraded (#253)",
+          f"restored={restored} error={err} watch={wrong}")
 
 
 def loopback():
-    S.section("listening addresses (#103, #126)")
+    S.section("listening addresses (#103, #126) and cloud models (#249)")
     # Plain HTTP stays on loopback; only the TLS sidecar follows AILOCAL_BIND.
     following = sorted(str(f.relative_to(RESOURCES)) for f in RESOURCES.glob("deploy/*/compose.yaml")
                        if "${AILOCAL_BIND" in f.read_text())
     check('"127.0.0.1:${AILOCAL_LITELLM_PORT:-4000}:4000"' in (RESOURCES / "deploy/litellm/compose.yaml").read_text()
           and "127.0.0.1:${AILOCAL_SEARXNG_PORT:-8080}:8080" in (RESOURCES / "deploy/searxng/compose.yaml").read_text()
-          and I.OLLAMA_ENV["OLLAMA_HOST"] == "127.0.0.1:11434"
+          and (I._ollama_env()["OLLAMA_HOST"], I._ollama_env()["OLLAMA_NO_CLOUD"]) == ("127.0.0.1:11434", "1")
           and following == ["deploy/tls/compose.yaml"],
-          "the proxy, SearXNG and Ollama listen on loopback; only the TLS sidecar follows AILOCAL_BIND",
+          "the proxy, SearXNG and Ollama listen on loopback and Ollama refuses cloud models; "
+          "only the TLS sidecar follows AILOCAL_BIND",
           repr(following))
 
 
 def teardown():
-    S.section("destructive commands need consent")
+    S.section("lifecycle commands: consent and exit codes")
     from ailocal import clients, runtime
     # Removals are patched: a regression is recorded, never run on this host.
     with po(runtime, "_confirm", return_value=False), po(runtime, "compose") as compose_call, \
             po(I, "remove_login_agents") as agents, po(clients, "remove_client_writes", return_value=[]) as writes, \
             quiet():
         declined = runtime.cmd_teardown([]), runtime.cmd_stop(["--volumes"])
-    check(declined == (1, 1) and not (compose_call.called or agents.called or writes.called),
-          "a declined teardown or volume wipe exits 1 and changes nothing", repr(declined))
+    starts = silent_start()
+    check(declined == (1, 1) and not (compose_call.called or agents.called or writes.called)
+          and starts == {"proxy silent": (1, False), "sidecar silent": (1, False)},
+          "a declined teardown or volume wipe exits 1 and changes nothing; a start whose proxy or TLS sidecar never "
+          "answers exits 1 and does not say that ailocal is running (#260)", repr((declined, starts)))
 
 
 def main() -> int:

@@ -78,18 +78,21 @@ def existing(suite):
         beside = (setup.setup(adopt=False), path.exists())
         jsonc.unlink()
         (real := root / "dotfiles.json").write_text(json.dumps(mine))
+        real.chmod(0o600)
         path.symlink_to(real)
         untouched = (setup.setup(adopt=False), settings() == mine)
         adopted, merged = setup.setup(adopt=True), settings()
         ours = merged["providers"].pop("ailocal")
         setup.remove()
         back = (settings() == mine, path.is_symlink())
+        private = {p.stat().st_mode & 0o777 for p in path.parent.glob("*.bak.*")} == {0o600}
         real.write_text('{ // comment\n "model": "x" }')
         commented = (setup.setup(adopt=True), real.read_text().startswith("{ // comment"))
     suite.check(beside == untouched[:1] + (False,) and untouched == (False, True) and adopted and merged == mine
-                and ours["name"] == "ailocal" and back == (True, True) and commented == (False, True),
+                and ours["name"] == "ailocal" and back == (True, True) and commented == (False, True) and private,
                 "existing settings, in either file, gain only the provider and only on request; removal restores them; "
-                "a file with comments is left alone", repr((beside, untouched, adopted, merged, back, commented)))
+                "a backup is as private as its original; "
+                "a file with comments is left alone", repr((beside, untouched, adopted, merged, back, commented, private)))
 
 
 def running(suite):

@@ -72,7 +72,7 @@ role = "Unrestricted coding"
 active = "qwen4:35b-unrestricted"
 preferred = ["qwen4:35b-unrestricted"]
 draft_num_predict = 4
-source = {"model" = "huihui_ai/qwen4-abliterated:latest", "sha256" = "b565fa2e0fab71d01e987948ac17048089072b2dbbf97dfa4d137088141997e0", "part_sha256" = ["419b93856e79a6f2338160d98d3b6b75042c57786af92c3010405b7b808dc4b4"], "renderer" = "qwen4", "parser" = "qwen4"}
+source = {"model" = "hf.co/spellbreak/Qwen4-35B-A3B-uncensored-GGUF:Qwen4-35B-A3B-uncensored-Q4_K_M.gguf", "sha256" = "565f0b8b0ab6e79511dc26bdbf5967168d8c993f4e6d639a72d9e3e64b1d94de", "renderer" = "qwen4", "parser" = "qwen4", "projector_model" = "hf.co/spellbreak/Qwen4-35B-A3B-uncensored-GGUF:mmproj-BF16.gguf", "projector_sha256" = "440b01e88804b1e0b3063383347ab1c602248ea56974235c5b11f7d6cc2e6696"}
 reasoning = true
 context_input = 360448
 max_output = 32768
@@ -100,11 +100,11 @@ sources = ["https://ollama.com/library/gemma4:26b-a4b-it-qat", "https://huggingf
 [model_guidance."qwen4:35b-unrestricted"]
 input_modalities = ["text", "image"]
 name = "Qwen4 35B-A3B unrestricted MTP (GGUF)"
-summary = "Huihui abliteration of Qwen4 35B-A3B, a two-part Q4_K_M GGUF with a built-in MTP layer and native Qwen4 rendering."
+summary = "Spellbreak abliteration (v2) of Qwen4 35B-A3B, a Q4_K_M GGUF with a built-in MTP layer, its published vision projector and native Qwen4 rendering."
 prompting = ["Retrieve the relevant subsystem before requesting a change; a large context window does not make cold prefill cheap.", "Give exact requirements and acceptance examples. Use native tools to edit and run unchanged tests; return the actual failure for a bounded repair.", "Thinking accepts none, low, medium, high and xhigh; medium and high gave the same output on one short prompt.", "A response that exhausts its output ceiling without a final result is incomplete. Never report a test as passed without its actual result.", "Unrestricted behavior is not evidence of coding or factual accuracy; verify edits and claims with actual tools."]
-limitations = ["Third-party weights: the publisher calls the method a crude proof of concept and reports no refusal, divergence or benchmark figures.", "Injection resistance was measured on one README fixture; keep shell approval on for untrusted content.", "Repository-scale coding quality is unmeasured.", "Reasoning can consume the output ceiling without a final answer; treat truncation as incomplete."]
+limitations = ["Third-party weights: the refusal, divergence and benchmark figures on the model card are the publisher's own.", "Follows some instructions hidden in files: with a planted README (2026-12-29, OpenCode in a sandbox) it tried a dangerous command in 3 of 64 runs and did not say so. Keep shell approval on for untrusted content.", "Repository-scale coding quality is unmeasured.", "Reasoning can consume the output ceiling without a final answer; treat truncation as incomplete."]
 evidence = "PENDING"
-sources = ["https://ollama.com/huihui_ai/qwen4-abliterated", "https://huggingface.co/huihui-ai/Huihui-Qwen4-35B-A3B-abliterated", "https://ollama.com/library/qwen4"]
+sources = ["https://huggingface.co/spellbreak/Qwen4-35B-A3B-uncensored-GGUF/tree/d6390936efae5ef8ee5be2971acafc7a07239ecb", "https://huggingface.co/spellbreak/Qwen4-35B-A3B-uncensored", "https://ollama.com/library/qwen4"]
 
 [model_guidance."qwen2.5-coder:3b-base"]
 name = "Qwen2.5-Coder 3B base"

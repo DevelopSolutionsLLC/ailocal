@@ -130,7 +130,7 @@ ailocal uses VS Code's built-in [Custom Endpoint provider](https://code.visualst
 
 ## Profiles
 
-ailocal measures memory and selects a tier; every profile also serves `ailocal-cyber`, a separate unrestricted model that releases memory sooner when idle, and `ailocal-completion` for inline completion.
+ailocal measures memory and selects a tier; every profile also serves `ailocal-cyber`, a separate unrestricted model that releases memory sooner when idle and follows instructions hidden in files or web pages far more often than the others, so use it only on text you trust, and `ailocal-completion` for inline completion.
 
 | Memory | Primary | Fast | Cyber | Completion |
 |---|---|---|---|---|
@@ -210,7 +210,7 @@ To move one: unpin, upgrade, `ailocal check`, pin again. Docker Desktop and VS C
 
 `ollama-binary` is Ollama's command-line release with no menu-bar app; ailocal runs its server under launchd and refuses to install while `/Applications/Ollama.app` exists. To switch from the app: `brew uninstall --cask ollama-app && brew install --cask ollama-binary`, then `ailocal install`; models stay in the shared store. Installs before #74 disabled the app's `com.ollama.ollama` login agent with a receipt at `~/Library/LaunchAgents/com.ailocal.ollama.restore.json`; install and teardown now re-enable it and delete the receipt (a one-release shim).
 
-To upgrade ailocal: `pipx install --force` the new release tag, then `ailocal start`. That regenerates the runtime; it does not change Ollama, models or pinned images. ailocal never runs Homebrew, so finish with the tools it depends on: `ailocal start` and `ailocal check` name a stock Ollama below the minimum release, with its upgrade command, and `ailocal update` compares Ollama with the newest release the seven-day rule allows. A pinned cask must be unpinned first. An OpenCode that ailocal installed moves to the new release's tested version during `ailocal start`.
+To upgrade ailocal: `pipx install --force` the new release tag, then `ailocal start`. That regenerates the runtime; it does not change Ollama, models or pinned images. When `ailocal check` then says that Ollama runs with old settings, run `ailocal install`. ailocal never runs Homebrew, so finish with the tools it depends on: `ailocal start` and `ailocal check` name a stock Ollama below the minimum release, with its upgrade command, and `ailocal update` compares Ollama with the newest release the seven-day rule allows. A pinned cask must be unpinned first. An OpenCode that ailocal installed moves to the new release's tested version during `ailocal start`.
 
 ## Removing ailocal
 
@@ -224,7 +224,7 @@ Start with `ailocal check`: it names a fix for anything wrong and exits `0` heal
 
 - **LiteLLM never becomes ready.** The container is crash-looping on a bad generated config or an unimportable callback (`docker logs ailocal-litellm --tail=40` shows `ImportError`). Run `ailocal start`; if it persists, it is a defect.
 - **Generated or client configuration is stale.** A profile changed without regeneration, a generated file was hand-edited, or deployment did not follow generation; `ailocal check` reports drift. Run `ailocal start`, then `ailocal clients` (or `ailocal clients claude codex vscode`).
-- **Ollama is unavailable.** The daemon is down or on another address. `launchctl kickstart -k gui/$(id -u)/com.ailocal.ollama`; if Ollama listens elsewhere, export `OLLAMA_HOST`, the one variable every subsystem reads.
+- **Ollama is unavailable.** The daemon is down or on another address. `launchctl kickstart -k gui/$(id -u)/com.ailocal.ollama`; if Ollama listens elsewhere, export `OLLAMA_HOST`, the one variable every subsystem reads. A server that is running but answers nothing is frozen: with the cask, `ollama-watch` restarts it within about seven minutes and writes the reason to `~/Library/Logs/ailocal/com.ailocal.ollama-watch.log`.
 - **New model loads fail with `llama-server binary not found`.** The file launchd started from is gone (the app was replaced by the cask, or a cask upgrade has not yet been picked up by `ollama-watch`); resident models keep answering. `ailocal check` names both programs; `ailocal install` rewrites the agent for the `PATH` ollama and restarts it.
 - **A required model is missing.** The tier changed or a pull failed; `ailocal check` names it. Run `ailocal install`.
 - **Search returns nothing.** SearXNG is not running; `ailocal check` reports `searxng` (reachable), `searxng-query` (one keyless arXiv search) and `brave-key` (configuration only, no Brave query). Run `ailocal start`. No Brave key is a supported configuration.

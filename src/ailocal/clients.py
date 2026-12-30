@@ -186,7 +186,7 @@ def backup(path: Path) -> bool:
     if not path.is_file():
         return False
     dest = path.with_name(f"{path.name}.bak.{datetime.now():%Y%m%d_%H%M%S}")
-    shutil.copyfile(path, dest)
+    shutil.copy(path, dest)  # with its mode: a 0600 original may hold a key
     warn(f"Backed up: {path.name} → {dest.name}")
     olds = sorted(path.parent.glob(f"{path.name}.bak.*"), reverse=True)
     for stale in olds[BACKUP_KEEP:]:
@@ -1174,7 +1174,7 @@ def main(argv: list[str]) -> int:
         print("Dry run: would regenerate client configuration, update shell launchers,")
         print(f"and configure {', '.join(selected)} under {policy.deployed_client_root()}.")
         if any(name in ("claude", "codex") for name in selected):
-            print("Would also register the agent MCP (delegate to ailocal-cyber) in the claude-local and codex-local roots only.")
+            print("Would also register the agent MCP (delegate to ailocal-primary) in the claude-local and codex-local roots only.")
         print("No files, extensions, plugins or MCP registrations were changed.")
         return 0
 

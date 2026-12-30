@@ -110,6 +110,7 @@ claude-local() {
     export ANTHROPIC_API_KEY="$key" LOCAL_AGENT_CALLER=local
     export CLAUDE_CODE_DISABLE_1M_CONTEXT=1 ENABLE_TOOL_SEARCH="${AILOCAL_TOOL_SEARCH:-true}"
     export API_TIMEOUT_MS="${AILOCAL_API_TIMEOUT_MS:-900000}"
+    export CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1
     export NO_PROXY="${NO_PROXY:+$NO_PROXY,}127.0.0.1,localhost" no_proxy="${no_proxy:+$no_proxy,}127.0.0.1,localhost"
     local assignment
     for assignment in "${_workflow_env[@]}"; do export "$assignment"; done

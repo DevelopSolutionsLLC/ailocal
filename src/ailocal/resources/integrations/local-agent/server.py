@@ -36,7 +36,7 @@ if TYPE_CHECKING:  # anyio loads lazily, inside the MCP runtime only
 log = logging.getLogger('local-agent')
 
 AGENTS = ('claude', 'codex')
-DEFAULT_MODEL = os.environ.get('LOCAL_AGENT_DEFAULT_MODEL', 'ailocal-cyber')
+DEFAULT_MODEL = os.environ.get('LOCAL_AGENT_DEFAULT_MODEL', 'ailocal-primary')
 #: Enabled in the policy view but not an agent: fill-in-the-middle completion.
 NOT_DELEGABLE = ('ailocal-completion',)
 MAX_OUTPUT_CHARS = 60000
@@ -58,8 +58,13 @@ BINDING_VERSION = 1
 #: AUTH_TOKEN outrank API_KEY, code.claude.com/docs/en/authentication), the
 #: parent's CLAUDE_* session state, and its SSH agent.
 _HOSTED_PREFIXES = ('ANTHROPIC_', 'CLAUDE_', 'OPENAI_', 'CODEX_')
-_HOSTED_NAMES = ('AWS_BEARER_TOKEN_BEDROCK', 'CLAUDECODE', 'SSH_AUTH_SOCK')
+_HOSTED_NAMES = ('AWS_BEARER_TOKEN_BEDROCK', 'CLAUDECODE')
+#: The operator's SSH, GitHub and cloud access; only `full` keeps it. Whole
+#: families are withheld: a list of credential words missed some.
+_OPERATOR = re.compile(r'SSH_AUTH_SOCK|.*GITHUB.*|(.*_)?GH(E|CR)?_.*|(AWS|AZURE|GOOGLE|GEMINI)_.*', re.IGNORECASE)
 DEPTH_VAR = 'LOCAL_AGENT_DEPTH'
+#: Seconds. One request may take 900 s in the client and in the proxy.
+DEFAULT_TIMEOUT = 1800
 _UUID = re.compile(r'[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-'
                    r'[0-9a-fA-F]{4}-[0-9a-fA-F]{12}')
 
@@ -93,12 +98,12 @@ def configure_logging(state: Path) -> None:
 def _child_env(agent: str, mode: str = 'text') -> dict[str, str]:
     """Return a child env aimed at the loopback proxy and its isolated root.
 
-    Hosted routing and session vars are dropped; only full keeps SSH_AUTH_SOCK.
+    Hosted routing and session vars are dropped; only full keeps the operator's.
     """
     # LOCAL_AGENT_KEY: a name no CLI scrubs; the child gets only its own cred.
-    withheld = _HOSTED_NAMES if mode != 'full' else tuple(n for n in _HOSTED_NAMES if n != 'SSH_AUTH_SOCK')
     env = {k: v for k, v in os.environ.items()
-           if not k.startswith(_HOSTED_PREFIXES + ('LOCAL_AGENT_',)) and k not in withheld}
+           if not k.startswith(_HOSTED_PREFIXES + ('LOCAL_AGENT_',)) and k not in _HOSTED_NAMES
+           and (mode == 'full' or not _OPERATOR.fullmatch(k))}
     env[DEPTH_VAR] = '1'
     base, key = os.environ.get('LOCAL_AGENT_BASE_URL'), os.environ.get('LOCAL_AGENT_KEY')
     if not base or not key:
@@ -140,8 +145,7 @@ CLAUDE_PLAN = {
                  'permission_mode': None, 'sandbox': None, 'reads': 'working directory',
                  'writes': 'none', 'workdir': 'cwd or empty'},
     'edit': {'tools': None, 'mcp': 'worker', 'sources': 'user', 'permission_mode': None,
-             'allow_edits': True, 'sandbox': 'confined',
-             'reads': 'file tools: working directory; sandboxed commands: most of the machine',
+             'allow_edits': True, 'sandbox': 'confined', 'reads': 'working directory',
              'writes': 'working directory', 'workdir': 'cwd'},
     'full': {'tools': None, 'mcp': 'worker and project', 'sources': None,
              'permission_mode': 'bypassPermissions', 'sandbox': 'off', 'reads': 'unrestricted',
@@ -184,8 +188,27 @@ def claude_settings(mode: str, guide: dict) -> dict:
         # Read/Grep/Glob refuse paths outside cwd, symlinks followed.
         permissions['blockReadsOutsideWorkingDirectories'] = True
     if plan['sandbox'] == 'confined':
+        # The block above covers sandboxed commands too and reopens git's files.
+        sandbox['filesystem'] = {'allowRead': _existing(TOOLCHAINS)}
         sandbox['credentials'] = {'files': [{'path': p, 'mode': 'deny'} for p in denied]}
     return settings
+
+
+def _existing(names: Sequence[str]) -> list[str]:
+    return [str(p) for n in names if (p := Path.home() / n).exists()]
+
+
+def _git_directory(cwd: str) -> list[str]:
+    """Return the .git directory of a linked worktree, which lies outside it."""
+    link = Path(cwd) / '.git'
+    try:
+        admin = Path(link.read_text().removeprefix('gitdir:').strip()).resolve(strict=True)
+        # A worker can rewrite its .git file; git's own record must agree.
+        if Path((admin / 'gitdir').read_text().strip()).resolve() != link.resolve():
+            return []
+        return [str(admin.parents[1])] if admin.parent.name == 'worktrees' else []
+    except (OSError, ValueError, IndexError):
+        return []
 
 
 def _denied_paths() -> list[str]:
@@ -249,30 +272,40 @@ def _claude_argv(prompt: str, model: str, mode: str, resume: str | None, session
 #: Codex has no research mode (read-only sandbox still runs model code).
 #: Other modes are permission profiles, not `sandbox_mode`.
 CODEX_PLAN = {
-    'text': {'profile': ':read-only', 'reads': 'most of the machine', 'writes': 'none',
+    'text': {'profile': ':read-only', 'reads': 'working directory', 'writes': 'none',
              'workdir': 'empty'},
-    'edit': {'profile': ':workspace', 'reads': 'most of the machine',
+    'edit': {'profile': ':workspace', 'reads': 'working directory',
              'writes': 'working directory and temp directories', 'workdir': 'cwd'},
     'full': {'profile': ':danger-full-access', 'reads': 'unrestricted', 'writes': 'unrestricted',
              'workdir': 'cwd'},
 }
+#: Toolchains in the home folder that commands may read. Never add a parent
+#: that also holds credentials, such as ~/.cargo or ~/.config.
+TOOLCHAINS = ('.local/bin', '.local/lib', '.local/share/uv', '.pyenv', '.nvm', '.volta', '.rustup',
+              '.cargo/bin', '.cargo/registry', 'go/pkg/mod', 'Library/Application Support/pipx/venvs')
+#: Git settings; the credential files beside them stay unreadable.
+GIT_FILES = ('.gitconfig', '.config/git/config', '.config/git/ignore', '.config/git/attributes')
 #: The per-run profile name; defined on the command line, never in a file.
 CODEX_PROFILE = 'ailocal-delegate'
 
 
-def codex_permissions(mode: str) -> list[str]:
+def codex_permissions(mode: str, cwd: str) -> list[str]:
     """Return -c overrides selecting this mode's permission profile.
 
     Codex 0.165.0 `--sandbox read-only` let a shell read the key file; a deny
     profile blocks it, and --sandbox would drop the profile, so never pass it.
+    The home folder is closed as a whole: an uncensored model refused ~/.ssh
+    went on to read a key from a dot-folder that no list named (#257).
     """
     base = CODEX_PLAN[mode]['profile']
     if base == ':danger-full-access':
         return ['-c', f'default_permissions="{base}"']
-    profile = {'extends': json.dumps(base)}
-    denied = _denied_paths()
-    if denied:
-        profile['filesystem'] = '{' + ','.join(f'{json.dumps(p)}="deny"' for p in denied) + '}'
+    # A deeper path overrides the folder that holds it.
+    access = {str(Path.home()): 'deny', '/Users': 'deny', '/Volumes': 'deny',
+              **dict.fromkeys(_existing(TOOLCHAINS + GIT_FILES) + _git_directory(cwd), 'read'),
+              cwd: 'read' if base == ':read-only' else 'write', **dict.fromkeys(_denied_paths(), 'deny')}
+    profile = {'extends': json.dumps(base),
+               'filesystem': '{' + ','.join(f'{json.dumps(p)}="{a}"' for p, a in access.items()) + '}'}
     table = '{' + ','.join(f'{k}={v}' for k, v in profile.items()) + '}'
     return ['-c', f'default_permissions="{CODEX_PROFILE}"', '-c', f'permissions.{CODEX_PROFILE}={table}']
 
@@ -282,12 +315,14 @@ def _codex_argv(prompt: str, model: str, mode: str, cwd: str, resume: str | None
     common = ['--model', model, '--json', '--skip-git-repo-check', '-o', out_file,
               '-c', 'mcp_servers.agent.disabled_tools=["delegate"]',
               # exec never prompts; stated so a profile cannot make a run wait.
-              '-c', 'approval_policy="never"', *codex_permissions(mode)]
+              '-c', 'approval_policy="never"', *codex_permissions(mode, cwd)]
     for image in images:
         common += ['--image', image['path']]
     if mode != 'full':
         # Exclude *KEY*/*SECRET*/*TOKEN* from spawned shells; full keeps them.
-        common += ['-c', 'shell_environment_policy.ignore_default_excludes=false']
+        common += ['-c', 'shell_environment_policy.ignore_default_excludes=false',
+                   # A search query is a way out for text the worker has read.
+                   '-c', 'mcp_servers.research.enabled=false']
     if resume:
         # `exec resume` has no -C (0.165.0); the process cwd is the start dir.
         return ['codex', 'exec', 'resume', *common, '--', resume, prompt]
@@ -323,7 +358,8 @@ def capabilities(agent: str, mode: str) -> dict[str, Any]:
                 'denied_reads': denied, 'working_directory': plan['workdir'], 'env_policy': env}
     plan = CODEX_PLAN[mode]
     return {'built_in_tools': 'all (Codex has no tool-free mode)',
-            'mcp_servers': 'worker root (delegate disabled)', 'hooks': 'worker root',
+            'mcp_servers': 'worker root (delegate disabled)' if full else 'worker root (delegate and research disabled)',
+            'hooks': 'worker root',
             'sandbox': f'permission profile extending {plan["profile"]}' if not full else 'off',
             'reads': plan['reads'], 'writes': plan['writes'], 'denied_reads': denied,
             'working_directory': plan['workdir'], 'env_policy': env}
@@ -598,9 +634,12 @@ def canonical_cwd(cwd: str | None) -> str | None:
         path = Path(cwd)
         if not path.is_absolute() or not path.is_dir():
             raise ValueError
-        return str(path.resolve(strict=True))
+        path, home = path.resolve(strict=True), Path.home().resolve()
     except (OSError, ValueError, RuntimeError):
         raise DelegateError('INVALID_CWD: cwd must be an existing absolute directory') from None
+    if path == home or path in home.parents:
+        raise DelegateError('INVALID_CWD: the home folder holds credentials; name a project folder in it')
+    return str(path)
 
 
 def session_binding(session: str | None, agent: str, model: str, mode: str, scope: str | None,
@@ -937,8 +976,8 @@ def build_mcp() -> Any:
         'relevant code, exact acceptance criteria and the actual failure from a test when repairing. '
         'Do not treat guidance or a small perfect score as a guarantee of correctness. '
         'This server delegates a task to a local ailocal agent and returns its '
-        'text. Prefer it when a prompt should be answered by a local model such '
-        'as ailocal-cyber rather than by you. Use the weakest mode that does the task: '
+        'text. Prefer it when a prompt should be answered by a local model rather '
+        'than by you. Use the weakest mode that does the task: '
         'text by default, research when Claude must search the web or read files in cwd, '
         'edit with the working directory as cwd when it must edit files or run commands, '
         'full only when it needs access a sandbox blocks (docker, git over SSH, package '
@@ -968,7 +1007,7 @@ def build_mcp() -> Any:
     async def delegate(prompt: str, agent: str | None = None, model: str | None = None,
                        mode: str | None = None, tools: bool | None = None,
                        cwd: str | None = None, resume: str | None = None,
-                       timeout: int = 600, image_paths: list[str] | None = None) -> dict[str, Any]:
+                       timeout: int = DEFAULT_TIMEOUT, image_paths: list[str] | None = None) -> dict[str, Any]:
         import anyio
         try:
             if agent is not None and agent not in AGENTS:
@@ -1034,7 +1073,9 @@ def build_mcp() -> Any:
         except DelegateError as error:
             raise ToolError(str(error)) from None
         except TimeoutError:
-            raise ToolError(f'DELEGATE_TIMEOUT: no reply within {timeout}s') from None
+            raise ToolError(f'DELEGATE_TIMEOUT: no reply within {timeout}s; the run was stopped'
+                            + ('. Edits it made stay in cwd: read the diff before a retry'
+                               if mode in ('edit', 'full') else '')) from None
         except Exception:
             raise ToolError('DELEGATE_FAILED: check local agent runtime and retry') from None
 

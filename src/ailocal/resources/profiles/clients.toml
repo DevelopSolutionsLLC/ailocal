@@ -29,7 +29,7 @@ slots = {opus = "primary", sonnet = "primary", haiku = "fast", fable = "primary"
   # worker, weakest first. "text": no tools, in an empty directory. "research": reads
   # inside its working directory and web search through ailocal's research server, no
   # writes or commands. "edit" (the default): edits confined to the working directory,
-  # Bash in the OS sandbox, ailocal's key files unreadable. "full": no sandbox and no
+  # Bash in the OS sandbox, the rest of the home folder unreadable. "full": no sandbox and no
   # permission prompts, with the parent's full environment (SSH agent, tokens) -- for
   # tasks such as docker, git push or package installs. A call must ask for "full"
   # explicitly; this setting only permits it. Read on every call.
