@@ -2,7 +2,7 @@
 
 Release policy and the meaning of each bump: [docs/maintenance.md](docs/maintenance.md#releasing).
 
-## v0.20.0 (2026-12-29, minor) — Qwen4 for the 128 GB unrestricted role
+## v0.20.0 (2026-12-30, minor) — Qwen4 for the 128 GB unrestricted role, and readable model names
 
 ### Changed
 
