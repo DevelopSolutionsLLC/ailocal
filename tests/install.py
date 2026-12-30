@@ -40,12 +40,13 @@ def stopped_pulls() -> dict[str, bool]:
     bare = {key: value for key, value in recipe.items() if not key.startswith("projector")}
     cases = {"reviewed weights, pull ended after them": (recipe, parts), "pull ended before the weights": (recipe, {}),
              "pull ended before the picture part": (recipe, {"weights": b"w"}), "stored weights changed": (recipe, {**parts, "weights": b"x"}),
+             "stored weights changed, pull complete": (recipe, {**parts, "weights": b"x"}),
              "picture part without a pin": (bare, parts), "not from Hugging Face": ({**recipe, "model": "fixture:q4"}, parts)}
     got, asked = {}, []
     for label, (recipe, stored) in cases.items():
         with tempfile.TemporaryDirectory() as box, po(M.policy, "state_root", return_value=Path(box)), \
                 po(M.policy, "ollama_model_store", return_value=Path(box)), po(M.policy, "ollama_binary", return_value="ollama"), \
-                po(M, "verify_load", return_value=True), po(M.subprocess, "run", return_value=NS(returncode=1)), \
+                po(M, "verify_load", return_value=True), po(M.subprocess, "run", return_value=NS(returncode=int("complete" not in label))), \
                 po(M, "_digest", return_value="sha256:n"):
             blobs = Path(box) / "blobs"
             blobs.mkdir()
@@ -58,8 +59,8 @@ def stopped_pulls() -> dict[str, bool]:
                                               "".join(f"FROM {_blobs / ('sha256-' + pin)}\n" for pin in pins.values())}).encode())
             with po(M.urllib.request, "urlopen", side_effect=answer), quiet():
                 got[label] = bool(M.install("fixture:s", recipe)) and bool(M.current("fixture:s", recipe))
-            if label == "stored weights changed":
-                got["nothing damaged stays stored"] = not (blobs / f"sha256-{pins['weights']}").exists()
+            if label.startswith("stored weights changed"):
+                got[f"nothing damaged stays: {label}"] = not (blobs / f"sha256-{pins['weights']}").exists()
     made = [body["files"] for path, body in asked if path == "create"]
     got["only the checked files are used"] = made == [{"model.gguf": "sha256:" + pins["weights"],
                                                       "mmproj.gguf": "sha256:" + pins["picture part"]}]
@@ -69,11 +70,16 @@ def stopped_pulls() -> dict[str, bool]:
 
 def native_gguf():
     S.section("native GGUF aliases bind the reviewed pins (#87)")
-    native = {"model": "hf.co/fixture/model:weights.gguf", "sha256": "d" * 64, "renderer": "qwen3.5", "parser": "qwen3.5"}
-    paired = {**native, "draft_model": "hf.co/fixture/model:head.gguf", "draft_sha256": "f" * 64}
-    visual = {**paired, "projector_model": "hf.co/fixture/model:mmproj.gguf", "projector_sha256": "c" * 64}
-    blobs = M.policy.ollama_model_store() / "blobs"
-    target, head, wrong, proj = (blobs / ("sha256-" + c * 64) for c in "dfec")
+    pin = {c: hashlib.sha256(c.encode()).hexdigest() for c in "dfeca"}
+    native = {"model": "hf.co/fixture/model:weights.gguf", "sha256": pin["d"], "renderer": "qwen3.5", "parser": "qwen3.5"}
+    paired = {**native, "draft_model": "hf.co/fixture/model:head.gguf", "draft_sha256": pin["f"]}
+    visual = {**paired, "projector_model": "hf.co/fixture/model:mmproj.gguf", "projector_sha256": pin["c"]}
+    store = tempfile.TemporaryDirectory()
+    blobs = Path(store.name) / "blobs"
+    blobs.mkdir()
+    for c, digest in pin.items():
+        (blobs / f"sha256-{digest}").write_text(c)
+    target, head, wrong, proj = (blobs / f"sha256-{pin[c]}" for c in "dfec")
     show = lambda mf: io.BytesIO(json.dumps({"modelfile": mf, "renderer": "qwen3.5", "parser": "qwen3.5"}).encode())  # noqa: E731
 
     def daemon(modelfile):
@@ -90,24 +96,24 @@ def native_gguf():
     single = lambda m: f"FROM {target}\n"  # noqa: E731
     pair = lambda m: f"FROM {head}\n" if m == paired["draft_model"] else f"FROM {target}\nDRAFT {head}\n"  # noqa: E731
     cases = {"reviewed target, head and projector": ("fixture:ok", visual, trio(f"FROM {target}\nDRAFT {head}\nFROM {proj}\n")),
-             "different weight digest": ("fixture:w", {**native, "sha256": "e" * 64}, single),
+             "different weight digest": ("fixture:w", {**native, "sha256": pin["e"]}, single),
              "wrong FROM hiding the target in TEMPLATE": ("fixture:t", native,
                                                           lambda m: f'FROM {wrong}\nTEMPLATE """\nFROM {target}\n"""\n'),
-             "mismatched draft digest": ("fixture:d", {**paired, "draft_sha256": "a" * 64}, pair),
-             "create that omits DRAFT": ("fixture:o", {**paired, "draft_sha256": "d" * 64}, single),
-             "mismatched projector digest": ("fixture:p", {**visual, "projector_sha256": "a" * 64},
+             "mismatched draft digest": ("fixture:d", {**paired, "draft_sha256": pin["a"]}, pair),
+             "create that omits DRAFT": ("fixture:o", {**paired, "draft_sha256": pin["d"]}, single),
+             "mismatched projector digest": ("fixture:p", {**visual, "projector_sha256": pin["a"]},
                                              trio(f"FROM {target}\nDRAFT {head}\nFROM {proj}\n")),
              "publisher's projector instead of the reviewed one": ("fixture:u", visual,
                                                                   trio(f"FROM {target}\nDRAFT {head}\nFROM {wrong}\n"))}
     got = {}
-    with tempfile.TemporaryDirectory() as box, po(M.policy, "state_root", return_value=Path(box)), \
+    with store as box, po(M.policy, "state_root", return_value=Path(box)), po(M.policy, "ollama_model_store", return_value=Path(box)), \
             po(M.policy, "ollama_binary", return_value="ollama"), po(M, "verify_load", return_value=True), \
             po(M.subprocess, "run", return_value=NS(returncode=0)), po(M, "_digest", return_value="sha256:n"):
         for label, (tag, recipe, modelfile) in cases.items():
             with daemon(modelfile), quiet():
                 got[label] = bool(M.install(tag, recipe)) and bool(M.current(tag, recipe))
-        # A library build brings its own head: attached twice, the model does not load.
-        own = {**native, "draft_model": native["model"], "draft_sha256": "f" * 64}
+        # A library build brings its own head; Ollama cannot load two.
+        own = {**native, "draft_model": native["model"], "draft_sha256": pin["f"]}
         with daemon(lambda m: f"FROM {target}\nDRAFT {head}\n") as asked, quiet():
             got["reviewed head of the library build itself"] = bool(M.install("fixture:l", own)) and \
                 not any(b"draft_files" in call.args[0].data for call in asked.call_args_list)

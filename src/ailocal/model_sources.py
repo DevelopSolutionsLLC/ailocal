@@ -208,31 +208,30 @@ def _record(model: str, source: dict) -> None:
 
 
 def _pull(tag: str, sha256: str, weights_suffice: bool = True) -> bool:
-    """Pull `tag` and return whether Ollama lists it, or raise without its weights.
+    """Pull `tag`, check its weights, and return whether Ollama lists it.
 
     Hugging Face sends small layers without a redirect, at which Ollama up to
     0.40.26 ends a pull (ollama#20912): the weights, its first layer, are then
-    stored but unchecked and unlisted. RETIRE once the minimum Ollama has the fix.
-    `weights_suffice` is false for a tag whose other parts have no pin of their own.
+    stored but unlisted. RETIRE once the minimum Ollama has the fix.
+    `weights_suffice` is false when other parts of `tag` have no own pin.
     """
     try:
-        if not subprocess.run([policy.ollama_binary(), "pull", tag], timeout=4 * 3600).returncode:
-            return True
+        ended = subprocess.run([policy.ollama_binary(), "pull", tag], timeout=4 * 3600).returncode != 0
     except subprocess.TimeoutExpired:
         print(f"  {tag} did not download within four hours; run `ailocal install` again", flush=True)
         raise
     blob = policy.ollama_model_store() / "blobs" / f"sha256-{sha256}"
-    if not (weights_suffice and tag.startswith("hf.co/") and blob.is_file()):
+    if not blob.is_file() or ended and not (weights_suffice and tag.startswith("hf.co/")):
         raise ValueError("the pull ended without everything the model needs")
-    print("  The pull ended after the weights; checking them against the reviewed pin", flush=True)
+    print("  Checking the stored weights against the reviewed pin", flush=True)
     with blob.open("rb") as stream:
         intact = hashlib.file_digest(stream, "sha256").hexdigest() == sha256
     if not intact:
-        # Ollama takes a stored file as good, so another pull would keep it.
+        # Ollama takes a stored file as good: a pull skips it, unchecked.
         blob.unlink()
         print("  The stored weights were damaged and are removed; run `ailocal install` again", flush=True)
         raise ValueError("stored weights differ from the reviewed pin")
-    return False
+    return not ended
 
 
 def _native(model: str, source: dict) -> bool:
@@ -274,7 +273,7 @@ def _native(model: str, source: dict) -> bool:
             recipe["files"]["mmproj.gguf"] = attached["projector"]
     else:
         recipe["from"] = source["model"]
-    # `from` keeps the source's own head, and Ollama cannot load the same one twice.
+    # `from` keeps the source's own head; Ollama cannot load the same one twice.
     if "draft" in attached and not ("from" in recipe and attached["draft"] in own_drafts):
         recipe["draft_files"] = {"draft.gguf": attached["draft"]}
     result = call("/api/create", recipe)
