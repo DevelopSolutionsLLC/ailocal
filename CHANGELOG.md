@@ -2,7 +2,7 @@
 
 Release policy and the meaning of each bump: [docs/maintenance.md](docs/maintenance.md#releasing).
 
-## v0.21.0 (unreleased, minor) — MLX models built from original weights
+## v0.21.0 (2026-12-30, minor) — MLX models built from original weights
 
 ### Added
 
