@@ -2,6 +2,13 @@
 
 Release policy and the meaning of each bump: [docs/maintenance.md](docs/maintenance.md#releasing).
 
+## v0.20.1 (unreleased, patch) — client settings for Qwen4
+
+### Fixed
+
+- Codex and VS Code no longer offer the thinking level `medium` for a Qwen4 model, which reads it as `high` (#267). Codex starts such a model at `high`. A change of level during a session makes the model read the whole conversation again.
+- Codex waits 15 minutes for a silent answer, as long as the proxy, not 10 (#267). A nearly full 384K window took 9 minutes to read.
+
 ## v0.20.0 (2026-12-30, minor) — Qwen4 for the 128 GB unrestricted role, and readable model names
 
 ### Changed

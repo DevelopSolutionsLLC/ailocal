@@ -139,7 +139,16 @@ def generated() -> None:
     runs = {t: _generate(t) for t in P.TIERS}
     bad = {t: g["stderr"] or g["hosted"] for t, g in runs.items()
            if g["rc"] != 0 or g["hosted"] or not (g["root"] / "clients/claude/settings.json").exists()}
-    check(not bad, "every tier generates claude-local and leaves every hosted root empty", repr(bad))
+    # Ollama's qwen4 renderer reads `medium` as `high` (#267).
+    for tier, g in runs.items():
+        for path in (g["root"] / "clients/codex").glob("*catalog*.json"):
+            for row in json.loads(path.read_text())["models"]:
+                levels = [level["effort"] for level in row["supported_reasoning_levels"]]
+                qwen4 = str(P.resolve_role(tier, row["slug"].removeprefix("ailocal-"), RESOURCES)["model"]).startswith("qwen4:")
+                if row["default_reasoning_level"] not in levels or ("medium" in levels) == qwen4:
+                    bad[tier] = f"{row['slug']} offers {levels}"
+    check(not bad, "every tier generates claude-local, leaves every hosted root empty and offers the thinking levels "
+          "that each backend tells apart", repr(bad))
     if bad:
         return
     launch = P.load_client_policy(RESOURCES).get("claude", {}).get("launch_default", "primary")

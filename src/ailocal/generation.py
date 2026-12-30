@@ -442,6 +442,7 @@ def regen_catalog(models: dict[str, dict]) -> bool:
                                      "temperature", "top_p", "top_k", "min_p", "presence_penalty",
                                      "repeat_penalty", "draft_num_predict") if info.get(key) is not None},
                                  "reasoning": info.get("reasoning"), **guide})])
+        efforts = _pc.effort_levels(info)
         entries.append({
             "slug": mn(name),
             "display_name": _pc.capability_label(mn(name), _pc.model_name(info, guide)),
@@ -462,13 +463,11 @@ def regen_catalog(models: dict[str, dict]) -> bool:
             "apply_patch_tool_type": "freeform",
             "web_search_tool_type": "text",
             "experimental_supported_tools": [],
-            "default_reasoning_level": "medium" if info.get("reasoning") else "none",
+            "default_reasoning_level": ("none" if not info.get("reasoning") else
+                                        "medium" if "medium" in efforts else "high"),
             "supported_reasoning_levels": [
-                {"effort": "none", "description": "Disable native thinking"},
-                {"effort": "low", "description": "Enable native thinking; depth depends on the backend"},
-                {"effort": "medium", "description": "Enable native thinking; depth depends on the backend"},
-                {"effort": "high", "description": "Enable native thinking; depth depends on the backend"},
-            ],
+                {"effort": effort, "description": "Disable native thinking" if effort == "none" else
+                 "Enable native thinking; depth depends on the backend"} for effort in efforts],
             "service_tiers": [],
             "truncation_policy": {"mode": "tokens", "limit": 10000},
         })

@@ -435,7 +435,7 @@ def vscode_provider_document(existing: list, models: dict) -> list:
                  "modelOptions": {key: info[key] for key in ("temperature", "top_p")
                                   if info.get(key) is not None}}
         if info.get("reasoning"):
-            model["supportsReasoningEffort"] = ["none", "low", "medium", "high"]
+            model["supportsReasoningEffort"] = policy.effort_levels(info)
             model["reasoningEffortFormat"] = "chat-completions"
         group["models"].append(model)
     return [g for g in existing if not vscode_owned(g)] + [group]

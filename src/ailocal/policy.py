@@ -518,6 +518,14 @@ def model_name(section: dict, guide: dict) -> str:
     return guide.get("name") or str(section.get("active", ""))
 
 
+def effort_levels(section: dict) -> list[str]:
+    """Return the thinking levels that the role's backend tells apart."""
+    # Ollama's qwen4 renderer reads `medium` as `high`, and a change of level
+    # makes the model read the whole conversation again.
+    qwen4 = str(section.get("active", "")).startswith("qwen4:")
+    return ["none", "low", "high"] if qwen4 else ["none", "low", "medium", "high"]
+
+
 def readable_name(value: object) -> bool:
     """Return whether a model's name fits one line of a client's list."""
     return isinstance(value, str) and value.isprintable() and 0 < len(value.strip()) <= 80
