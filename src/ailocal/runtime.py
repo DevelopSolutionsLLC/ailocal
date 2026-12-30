@@ -414,6 +414,7 @@ def cmd_start(argv: list[str]) -> int:
     if issued:
         compose("up", "-d", "--force-recreate", "tls")
 
+    answered = True
     if no_wait:
         ok("Services launched (skipping health wait)")
     else:
@@ -421,6 +422,7 @@ def cmd_start(argv: list[str]) -> int:
         if not wait_ready(30, progress=True):
             warn("LiteLLM did not become ready after 90s")
             print("  Check logs: docker logs ailocal-litellm")
+            answered = False
         if lan:
             from . import tls
             from .primitives import wait_until
@@ -430,6 +432,10 @@ def cmd_start(argv: list[str]) -> int:
             else:
                 warn(f"the TLS sidecar did not answer: {tls.probe(lan)}")
                 print("  Check logs: docker logs ailocal-tls")
+                answered = False
+    if not answered:
+        step("ailocal did not start completely")
+        return 1
 
     step("ailocal is running")
     print(f"\n  LiteLLM API  →  {proxy_url()}\n")
@@ -583,7 +589,8 @@ def cmd_teardown(argv: list[str]) -> int:
     if remove_images:
         print("    • All pulled Docker images")
     print(f"\n  Your configuration in {policy.config_root()} and the model store are NOT touched.")
-    print("  Re-run ailocal install + ailocal start to rebuild.\n")
+    print("  To rebuild: ailocal install, then ailocal clients for ~/.zshrc, VS Code and OpenCode,")
+    print("  and ailocal docker apply for the Docker Desktop settings.\n")
     if not _confirm("Proceed?"):
         print("Aborted.")
         return 1  # declined is not done: a script must not read it as success

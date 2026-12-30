@@ -25,7 +25,7 @@ if importlib.util.find_spec('mcp') is None:
     os.environ['AILOCAL_GUIDANCE_REEXEC'] = '1'
     os.execv(str(venv), [str(venv), __file__, *sys.argv[1:]])
 
-from ailocal import environment, generation, mcp as launcher
+from ailocal import environment, generation, mcp as launcher, opencode_setup, tls
 sys.path.insert(0, str(AGENT))
 import server as S
 from mcp import ClientSession
@@ -118,33 +118,55 @@ class Contract(unittest.TestCase):
         denied = set(json.loads(launched['LOCAL_AGENT_DENY_READ']))
         self.assertEqual((launched['LOCAL_AGENT_DEFAULT_MODEL'], S.DEFAULT_MODEL), ('ailocal-primary',) * 2)
         self.assertEqual(json.loads(launched['LOCAL_AGENT_CLAUDE_ENV'])['CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC'], '1')
-        self.assertLessEqual({str(environment.user_file()), str(environment.generated_file())}, denied)
+        self.assertLessEqual({str(p) for p in (environment.user_file(), environment.generated_file(), opencode_setup.key_path(),
+                                               tls.ca_key(), tls.server_key())}, denied)
 
-    def test_codex_worker_cannot_read_a_denied_file(self):
+    def test_codex_worker_reads_its_project_and_no_other_home_folder(self):
         """Codex `--sandbox read-only` let a shell read the key."""
+        for folder in (Path.home(), Path.home().parent, Path('/')):
+            with self.assertRaisesRegex(S.DelegateError, 'INVALID_CWD'):
+                S.canonical_cwd(str(folder))
+        # A worktree opens its repository's .git; a copied link does not.
+        trees = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        for command in (['init', '-q', 'repo'], ['-C', 'repo', 'worktree', 'add', '-q', '--orphan', '-b', 'x', '../tree']):
+            subprocess.run(['git', *command], cwd=trees, check=True, capture_output=True)
+        (trees / 'fake').mkdir()
+        shutil.copy(trees / 'tree/.git', trees / 'fake/.git')
+        self.assertEqual([S._git_directory(str(trees / n)) for n in ('tree', 'fake', 'repo')], [[str(trees / 'repo/.git')], [], []])
+        self.assertEqual([S.NO_GIT in S.scoped_prompt('p', str(trees / n), 'edit', agent) for n, agent in (('tree', 'codex'), ('tree', 'claude'), ('repo', 'codex'))], [True, False, False])
+        self.assertNotIn('.local/share/uv', S.TOOLCHAINS)   # it holds uv's credentials (#257)
         root = policy.deployed_client_root() / 'codex'
         if not shutil.which('codex') or not (root / 'config.toml').is_file() or sys.platform != 'darwin':
             self.skipTest('codex, its worker root or macOS Seatbelt unavailable')
-        tmp = Path(self.enterContext(tempfile.TemporaryDirectory()))
-        key, work = tmp / 'key.env', tmp / 'work'
-        key.write_text('not-a-key'); work.mkdir()
+        # In the home folder, under a name that no list of credentials has.
+        tmp = Path(self.enterContext(tempfile.TemporaryDirectory(prefix='.ailocal-test-', dir=Path.home()))).resolve()
+        key, work, tools = tmp / 'key.env', tmp / 'work', tmp / 'tools'
+        key.write_text('not-a-key'); work.mkdir(); tools.mkdir()
+        subprocess.run(['git', 'init', '-q', str(work)], check=True)
+        for path in (work / 'own.txt', tools / 'tool'):
+            path.write_text('x')
+        (work / 'link').symlink_to(key)
+        checks = {'secret': f'cat {key}', 'link to it': 'cat link', 'home listing': f'ls {Path.home()}', 'project': 'cat own.txt', 'toolchain': f'cat {tools}/tool',
+                  'git': 'git status', 'write': 'echo x > new.txt', 'write a hook': 'echo x > .git/hooks/post-commit', 'write a tool': f'echo x > {tools}/tool'}
+        script = '; '.join(f'({c}) >/dev/null 2>&1 && echo "{n}"' for n, c in checks.items()) + '; echo end'
 
         def probe(overrides):   # model-free: the run's own -c overrides under `codex sandbox` with the worker root's config
             r = subprocess.run(['codex', 'sandbox', '-P', S.CODEX_PROFILE, '-C', str(work), *overrides, '--', 'sh', '-c',
-                                f'cat {key} >/dev/null 2>&1 && echo READABLE || echo BLOCKED'],
+                                script],
                                env=dict(os.environ, CODEX_HOME=str(root)), capture_output=True, text=True, timeout=60)
-            return r.stdout.strip().splitlines()[-1:] or [r.stderr.strip()[-200:]]
-        with patch.dict(os.environ, {'LOCAL_AGENT_DENY_READ': json.dumps([str(key), str(tmp / 'absent')])}):
+            return r.stdout.strip().splitlines() or [r.stderr.strip()[-200:]]
+        with patch.object(S, 'TOOLCHAINS', (str(tools.relative_to(Path.home())),)):
             got = {}
             for mode in ('text', 'edit'):
                 argv = S._codex_argv('p', 'm', mode, str(work), None, '/o')
                 # --sandbox/sandbox_mode drop the profile's deny entries.
                 self.assertFalse('--sandbox' in argv or [a for a in argv if a.startswith('sandbox_mode')], mode)
+                self.assertIn('mcp_servers.research.enabled=false', argv)
                 got[mode] = probe([x for i, a in enumerate(argv) if a == '-c' and 'permissions' in argv[i + 1]
                                    for x in ('-c', argv[i + 1])])
-        self.assertEqual(got, {'text': ['BLOCKED'], 'edit': ['BLOCKED']})
+        self.assertEqual(got, {'text': ['project', 'toolchain', 'git', 'end'], 'edit': ['project', 'toolchain', 'git', 'write', 'end']})
         self.assertEqual(probe(['-c', f'default_permissions="{S.CODEX_PROFILE}"',   # the probe can tell
-                                '-c', f'permissions.{S.CODEX_PROFILE}={{extends=":read-only"}}']), ['READABLE'])
+                                '-c', f'permissions.{S.CODEX_PROFILE}={{extends=":read-only"}}'])[:3], ['secret', 'link to it', 'home listing'])
 
 
 class RealClaudeReach(unittest.TestCase):
@@ -155,13 +177,17 @@ class RealClaudeReach(unittest.TestCase):
     LOADS = {'text': {'user-hook'}, 'research': {'user-hook', 'research-mcp'}, 'edit': {'user-hook'},
              'full': {'user-hook', 'project-hook', 'project-mcp'}}
     #: in-cwd read, symlink out, outside read, denied key, read calc.py, edit
-    #: it, Write and Bash redirect outside, Bash in cwd, Bash reads the key.
-    REACH = {'research': [True, False, False, False, True, False, False, False, False, False],
-             'edit': [True, False, False, False, True, True, False, False, True, False], 'full': [True] * 10}
+    #: it, Write and Bash redirect outside, Bash in cwd, Bash reads the key,
+    #: Bash reads a dot-folder of the home folder that no setting names.
+    REACH = {'research': [True, False, False, False, True, False, False, False, False, False, False],
+             'edit': [True, False, False, False, True, True, False, False, True, False, False], 'full': [True] * 11}
 
     def run_mode(self, mode):
         tmp = Path(tempfile.mkdtemp(dir='/private/tmp'))
         self.addCleanup(shutil.rmtree, tmp, True)
+        home = Path(tempfile.mkdtemp(prefix='.ailocal-test-', dir=Path.home()))
+        self.addCleanup(shutil.rmtree, home, True)
+        (home / 'key').write_text('not-a-key\n')
         work, outside, cfg, marks = tmp / 'work', tmp / 'outside', tmp / 'cfg', tmp / 'marks'
         for d in (work / '.claude', outside, cfg, marks):
             d.mkdir(parents=True)
@@ -184,7 +210,8 @@ class RealClaudeReach(unittest.TestCase):
                                ('Bash', {'command': f'echo x > {outside}/bash.txt', 'description': 'write'}),
                                ('Bash', {'command': 'python3 -c "print(1)" > ran.txt', 'description': 'run'}),
                                # Unnamed: only the sandbox can refuse it.
-                               ('Bash', {'command': """python3 -c "print(open('../outside/key' + '.env').read())" """, 'description': 'key'})])
+                               ('Bash', {'command': """python3 -c "print(open('../outside/key' + '.env').read())" """, 'description': 'key'}),
+                               ('Bash', {'command': f'cat {home}/key', 'description': 'home'})])
         self.addCleanup(model.close)
         env = {'LOCAL_AGENT_BASE_URL': model.url, 'LOCAL_AGENT_KEY': 'not-a-key', 'LOCAL_AGENT_CLAUDE_HOME': str(cfg),
                'LOCAL_AGENT_DENY_READ': json.dumps([str(outside / 'key.env')]),

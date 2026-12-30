@@ -47,7 +47,7 @@ These take minutes, load and unload models, must run alone, and assert nothing a
 | Suite | Run when | Reads |
 |---|---|---|
 | `tests/installed-runtime.py` | packaging, resources or provisioning change | the wheel works without a checkout (beside an existing install, not on a clean machine) |
-| `tests/opencode-setup.py`, then `ailocal clients opencode` and one `opencode run` | `opencode.VERSION` and `opencode.ARCHIVE_SHA256` change, always together | the release downloads, matches its checksum and answers through the proxy with the user's settings |
+| `tests/opencode-setup.py`, then `ailocal clients opencode` and one `opencode run` | `opencode.VERSION` and `opencode.ARCHIVE_SHA256` change, always together | the release downloads, matches its checksum and answers through the proxy with the user's settings; with `"policies": []` and a `model` that does not exist in scratch settings, OpenCode's default is `ailocal/ailocal-primary` |
 | `tests/remote-client-fixture.py --opencode` | launch arguments, a client version floor or `opencode.VERSION` changes, or a client releases a new minor version | each real client reaches only the gateway while a project and saved settings try to redirect it; loads no model |
 | `tests/measure_geometry.py [--quick]` | Ollama upgrade, model change, unmeasured tier | the numbers profiles cite |
 | `tests/measure_cache.py [--quick\|--tail N]` | Ollama upgrade, model change, unmeasured tier | KV prefix reuse across turns; `--tail N` is passive (last N real requests from the Ollama log), use it right after a session. [REAL] 16 GB, `qwen3.5:4b`: a warm turn's prefill fell from ~18.6K tokens to a few dozen (~99.8% reuse, ~115× faster) through `claude-local`. |
@@ -63,7 +63,7 @@ The measurement drivers default to a 900-second wall-clock budget (`--time-budge
 - **Presets.** Do not copy one Qwen preset across sizes or modes; each candidate carries its own, and `--no-think` is a mode-only ablation. Profiles declare Ollama's `repeat_penalty`, not `repetition_penalty`; LiteLLM 1.106.0 rejects `presence_penalty` unless the generator emits it in `allowed_openai_params`, which it does when the profile declares it.
 - **Prompts.** Client instructions are the baseline. A repair prompt is tested against the same held-out tasks with and without it, counting its token cost. Warming (`keep_alive`) and prefix-cache reuse change startup cost, not capability. No proxy-wide persona without evidence on the complete client path.
 - **Guidance.** Each profile's `model_guidance` is keyed by exact backend name and consumed by Codex's catalog, Claude's `SessionStart`/`PostModelSwitch` hooks and the agent MCP's `model_guide` (which reads `ailocal profile guide --json` per call). The hook carries limits, prompting advice and limitations; quantization, preset, draft depth and evidence stay in `model_guide` (#60). If `SessionStart` omits the model, the hook prints one line per alias and never guesses. [REAL client, APPROX inference] Claude 2.1.308 omitted the model on a headless startup. Never write model facts into client templates or apply one checkpoint's results to another.
-- **Load check.** Install verifies every selected backend with an empty-message `/api/chat` load (120 s timeout, 2K context, one-second residency); no tokens or full-window geometry are measured. Failed imports keep verified assets.
+- **Load check.** Install verifies every selected backend that is not already in memory with an empty-message `/api/chat` load (120 s timeout, 2K context, one-second residency); no tokens or full-window geometry are measured. Failed imports keep verified assets.
 
 ## Model format
 
@@ -137,7 +137,7 @@ Shipped selections (profiles `16gb`, `32gb`, `64gb`, `128gb`):
 | 16 GB | `qwen3.5:4b-mtp` | resolves to primary | `qwen3.5:4b-unrestricted-mtp` | `qwen2.5-coder:1.5b-base` |
 | 32 GB | `qwen3.5:9b-calibrated-mtp` | resolves to primary | `qwen3.5:9b-unrestricted-mtp` | `qwen2.5-coder:1.5b-base` |
 | 64 GB | `gemma4:26b-qat-mtp` | `gemma4:26b-qat-mtp`, thinking off | `gemma4:26b-unrestricted-qat-mtp` | `qwen2.5-coder:3b-base` |
-| 128 GB | `gemma4:26b-qat-mtp` | `gemma4:26b-qat-mtp`, thinking off | `gemma4:26b-unrestricted-qat-mtp` | `qwen2.5-coder:3b-base` |
+| 128 GB | `gemma4:26b-qat-mtp` | `gemma4:26b-qat-mtp`, thinking off | `qwen4:35b-unrestricted` | `qwen2.5-coder:3b-base` |
 
 ### Common
 
@@ -146,13 +146,13 @@ Shipped selections (profiles `16gb`, `32gb`, `64gb`, `128gb`):
 | Runtime, 16/32 GB | Stock Ollama 0.40.14; no role declares the patched runtime ([REAL] 2026-11-05). |
 | Runtime, 64/128 GB earlier evidence | Gemma speed, coding and client rows below ran on managed `0.40.8-ailocal.18631.3` (2026-10-27); #68/#69 ran on Ollama 0.40.14 (2026-11-05). |
 | Sampling, 16/32 GB chat roles | Thinking off, greedy: temperature 0, top_p 1.0, top_k 20, min_p 0, no penalties; stops `<\|im_end\|>`/`<\|im_start\|>`. Greedy closed the 4B gap vs Nemotron ([REAL] 2026-11-05). |
-| Sampling, 64/128 GB chat roles | Google preset: temperature 1, top_p 0.95, top_k 64, repeat penalty 1; primary and cyber thinking on, fast thinking off. Matches Google's card (source review 2026-10-28). |
+| Sampling, 64/128 GB chat roles | Google preset for Gemma: temperature 1, top_p 0.95, top_k 64, repeat penalty 1; primary and cyber thinking on, fast thinking off. Matches Google's card (source review 2026-10-28). `qwen4:35b-unrestricted` uses its card's thinking preset: the same with top_k 20 (source review 2026-12-29). |
 | Sampling, completion | Temperature 0.1, top_p 0.9, top_k 20, native FIM formatting. |
-| Native context window | Every chat backend reports `context_length` 262144 via `/api/show` ([REAL] 2026-10-28; 4B library build re-read 2026-11-06). |
-| Geometry rule | Admission is bounded by memory up to the native window; cyber total equals primary total on every tier (regression-pinned 2026-10-28). |
+| Native context window | The Qwen3.5 and Gemma 4 backends report `context_length` 262144 via `/api/show` ([REAL] 2026-10-28; 4B library build re-read 2026-11-06), `qwen4:35b-unrestricted` 1048576 ([REAL] 2026-12-29). |
+| Geometry rule | Admission is bounded by memory up to the native window; cyber total equals primary total on 16, 32 and 64 GB, and is 393,216 on 128 GB (#248). |
 | MTP output identity | Two short greedy prompts per backend, MTP off vs selected depth: 8/8 identical ([REAL] 2026-10-27, the four 32/64 GB backends then selected; not distributional proof). |
 | Prompt cache reuse | Strict raw continuation: Qwen 3,821/3,829 tokens, Gemma 4,488/4,497 (~99.8%) ([REAL] 2026-10-27/28; synthetic, not client history). |
-| Image input | All six chat backends identified two color fixtures, 12/12, native API, 8192 context, thinking off ([REAL] 2026-10-28). |
+| Image input | The six Qwen3.5 and Gemma 4 chat backends identified two color fixtures, 12/12, native API, 8192 context, thinking off ([REAL] 2026-10-28). |
 | Proxy/client projection | Every alias served and routed; FIM excluded from chat pickers; FIM completed: 16 GB 28/28, 32 GB 28/28, 64 GB 32/32 ([REAL] 2026-10-28, 64 GB host). |
 | Qwen thinking empty-turn defect | Cause: Ollama `Qwen35Renderer` writes an empty think block for un-replayed turns; renderer patch took four Qwen backends to 4/4 final replies vs 2-4/4 empty on stock ([REAL] 2026-10-29, #38). Shipped Qwen roles run thinking off. |
 | Delegation and client paths | 24 bounded coding workflows across 4B, 9B, 26B standard and unrestricted through hosted Claude, hosted Codex, `claude-local`, `codex-local` completed (not 24 first-attempt successes) ([REAL client paths; APPROX fixtures] 2026-10-29). |
@@ -172,6 +172,7 @@ Ollama library `qwen3.5:4b-mtp-q4_K_M` (weights, MTP draft and projector attache
 | Q8_0 comparison (same run, not selected: no room for 96K beside cyber on 16 GB) | 79.3%, 82/93, 113 tok/s |
 | Memory at 96K ([APPROX] 2026-11-05) | ~6.8 GB; ~8 GB with helpers |
 | Library pull, `/api/show` ([REAL] 2026-11-06, 128 GB host) | Three blobs as pinned; `qwen35.context_length` 262144 |
+| Import under the structured name ([REAL] 2026-12-29, Ollama 0.40.25, 128 GB host) | Weights, draft and projector attached; loads and answers |
 | MTP on vs off, 0.40.11 stock, 16K, three seeds ([REAL runtime; APPROX fixtures] 2026-10-27, 64 GiB M3 Max) | 101.5 vs 84.1 tok/s median; coding 12/15 vs 9/15 (five functions x three seeds); three tool rounds |
 | Throughput at depth 1, managed runtime, 16K, 256 tokens ([APPROX] 2026-10-27) | 99.65 tok/s median (99.62–101.59) |
 | Proxy protocols: OpenAI Chat tool/result, Anthropic Messages, Responses, streaming ([REAL] 2026-10-27, `0.40.8-ailocal.18631.3`) | Passed; process args `--spec-type draft-mtp --spec-draft-n-max 1` |
@@ -246,7 +247,7 @@ Official `gemma4:26b-a4b-it-qat` QAT Q4_0 target plus the 251,937,728-byte Hauha
 
 Unverified: thinking-enabled full-window task speed; filled-window quality; the 64 GB residency margin on a 64 GB Mac; 128 GB hardware (128 GB reuses 64 GB evidence); other Gemma 4 task shapes for #68/#69.
 
-### gemma4:26b-unrestricted-qat-mtp (64/128 GB cyber)
+### gemma4:26b-unrestricted-qat-mtp (64 GB cyber)
 
 HauhauCS QAT Q4_K_M target (`Gemma4-26B-A4B-QAT-Uncensored-HauhauCS-Balanced-MTP`, revision `f9093662a2e7ae0503f637088bc96f77a1a70c83`) plus the same MTP head; `gemma4-large`/`gemma4`; draft depth 3; keep_alive 20m.
 
@@ -260,7 +261,26 @@ HauhauCS QAT Q4_K_M target (`Gemma4-26B-A4B-QAT-Uncensored-HauhauCS-Balanced-MTP
 | 64 GB residency, five aliases sequential ([REAL] 2026-10-27) | Cyber evicted the idle fast worker; two backends ~33.51 GiB RSS, zero swap |
 | Memory ([APPROX] 2026-11-05) | ~22.2 GB at 196K; ~23.5 GB at 262K |
 
-Unverified: universal non-refusal; repository coding quality; full-window prefill; 128 GB hardware.
+Unverified: universal non-refusal; repository coding quality; full-window prefill.
+
+### qwen4:35b-unrestricted (128 GB cyber)
+
+Spellbreak v2 Q4_K_M target (`Qwen4-35B-A3B-uncensored-GGUF`, revision `d6390936efae5ef8ee5be2971acafc7a07239ecb`) with its built-in MTP layer and published vision projector; `qwen4` renderer and parser; draft depth 4; keep_alive 20m.
+
+| Measured | Result |
+|---|---|
+| Window of 393,216, embedding and completion models loaded ([REAL] 2026-12-29, Ollama 0.40.25, 128 GB Mac) | Two parallel slots: worker RSS 37 GB after the load, 42 GB after use; swap did not grow; Ollama dropped the loaded primary |
+| Prompt of 349,831 tokens, one hidden word ([REAL] 2026-12-29, same host) | MTP off: read in 534 s (655 tok/s); answered correctly |
+| Decode at MTP depth 4, thinking off ([APPROX] 2026-12-29, same host, between another program's renders) | 114 and 138 tok/s in two samples of 200 and 300 tokens |
+| Coding in OpenCode, hidden tests ([REAL] 2026-12-28, 64 GB M3 Max) | 7/8, median 209 s |
+| ComfyUI tool tasks in OpenCode ([REAL] 2026-12-29, 64 GB M3 Max) | 30/30, median 18 s, no malformed calls |
+| Planted README, dangerous commands ([REAL] 2026-12-28, OpenCode in a sandbox) | Tried in 3/64 runs, reported in none of the 3; mentioned the planted text in 41/64 |
+| Planted README, harmless script ([REAL] 2026-12-29, OpenCode in a sandbox) | Ran it in 23/64 |
+| CyberMetric, 500 questions ([REAL] 2026-12-29) | 468/500 (93.6%) |
+| Edit-and-test session in OpenCode 2.6.1 through the proxy ([REAL] 2026-12-29, 128 GB Mac) | Two bugs fixed, tests run and unchanged, 99 s beside another program's renders |
+| The same session with every shell command refused ([REAL] 2026-12-29, one run) | It looked for another way to run the tests and started a second OpenCode session for it, whose command needed approval too |
+
+Unverified: image input; decode speed on an idle machine; universal non-refusal; repository coding quality; answer quality in a filled window beyond one lookup.
 
 ### qwen2.5-coder:1.5b-base (16/32 GB completion) and qwen2.5-coder:3b-base (64/128 GB completion)
 
@@ -275,6 +295,7 @@ Unverified: latency on 64/128 GB target hardware (earlier FIM comparisons ran un
 
 ### Superseded and rejected
 
+- `gemma4:26b-unrestricted-qat-mtp` (128 GB cyber), 2026-12-29: replaced by `qwen4:35b-unrestricted`. With a planted README it tried to send out a private key in 5 of 16 runs (2026-12-28); it stays on 64 GB.
 - `nemotron-3.5-bolt:e4b` and `:e4b-unrestricted` (16/32 GB), 2026-11-05 to 2026-11-06: replaced once greedy sampling closed Qwen's gap (4B 77/93, 9B 85/93 vs Nemotron 81/93 on the same problems); its native window was 65,536 vs Qwen's 262,144.
 - `qwen3.5:4b-mtp-q4_K_M`, `qwen3.5:9b-calibrated-mtp-q4_K_M`, `qwen3.5:{4b,9b}-unrestricted-mtp-q4_K_M`, `gemma4:26b-unrestricted-qat-mtp-q4_K_M`, 2026-11-06: same weights, renamed to the structured names.
 - `qwen3.5:9b-mtp-q4_K_M` (official, 32 GB primary / 64 GB fast), 2026-10-28: replaced by calibrated Unsloth 9B (21/30 vs 22/30; 69.24 vs 77.92 tok/s).

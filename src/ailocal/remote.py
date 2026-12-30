@@ -204,7 +204,7 @@ def prepare_connection(state_root: Path, origin: str, key: str, *,
     return models
 
 
-def _fetch_json(origin: str, key: str, path: str, ca_pem: bytes | None) -> Any:
+def _fetch_json(origin: str, key: str, path: str, ca_pem: bytes | None, timeout: float = 10) -> Any:
     """Fetch one approved gateway resource over verified HTTPS."""
     import http.client
     import ssl
@@ -241,7 +241,7 @@ def _fetch_json(origin: str, key: str, path: str, ca_pem: bytes | None) -> Any:
             raise ValueError("unsupported gateway resource")
         request = urllib.request.Request(origin + path)
         request.add_unredirected_header("Authorization", "Bearer " + key)
-        with opener.open(request, timeout=10) as response:
+        with opener.open(request, timeout=timeout) as response:
             payload = response.read(1048577)
         if len(payload) > 1048576:
             raise ValueError("gateway model response exceeds the size limit")
@@ -292,12 +292,9 @@ def advertised_geometry(aliases: list[str], document: Any) -> dict[str, dict[str
     return result
 
 
-def discover_gateway(origin: str, key: str, *, ca_pem: bytes | None = None) -> dict[str, dict[str, Any]]:
-    """Return the chat aliases this key may use, with their advertised limits.
-
-    `/v1/models` lists what the key may call; `/model/info` holds the limits.
-    """
-    data = _fetch_json(origin, key, "/v1/models", ca_pem)
+def _documents(origin: str, key: str, ca_pem: bytes | None = None, timeout: float = 10) -> tuple[list[str], Any]:
+    """Return the aliases this key may call and the gateway's model metadata."""
+    data = _fetch_json(origin, key, "/v1/models", ca_pem, timeout)
     if not isinstance(data, dict) or not isinstance(data.get("data"), list):
         raise ValueError("gateway returned an invalid model list")
     aliases = []
@@ -306,7 +303,35 @@ def discover_gateway(origin: str, key: str, *, ca_pem: bytes | None = None) -> d
         if not isinstance(alias, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:/-]{0,255}", alias):
             raise ValueError("gateway returned an invalid model list")
         aliases.append(alias)
-    return advertised_geometry(aliases, _fetch_json(origin, key, "/model/info", ca_pem))
+    return aliases, _fetch_json(origin, key, "/model/info", ca_pem, timeout)
+
+
+def discover_gateway(origin: str, key: str, *, ca_pem: bytes | None = None) -> dict[str, dict[str, Any]]:
+    """Return the chat aliases this key may use, with their limits."""
+    return advertised_geometry(*_documents(origin, key, ca_pem))
+
+
+def discover_peer(origin: str, key: str) -> dict[str, dict[str, Any]]:
+    """Return another gateway's chat aliases and the model behind each."""
+    aliases, document = _documents(origin, key, timeout=5)
+    models = advertised_geometry(aliases, document)
+    for entry in document["data"]:
+        name = entry.get("model_name") if isinstance(entry, dict) else None
+        if not isinstance(name, str) or name not in models:
+            continue
+        label = entry["model_info"].get("display_name")
+        if not policy.readable_name(label):
+            # Releases before 0.20.0 serve only the backend's own name.
+            upstream = entry.get("litellm_params")
+            model = upstream.get("model") if isinstance(upstream, dict) else None
+            label = re.sub(r"^ollama(_chat)?/", "", str(model))
+            if policy.selection_name_error(label):
+                continue
+        models[name]["label"] = label
+    # A profile without a fast role serves that alias as a copy of the primary.
+    if models.get("ailocal-fast") == models["ailocal-primary"]:
+        del models["ailocal-fast"]
+    return models
 
 
 def _primary_limits(models: dict[str, dict[str, Any]]) -> tuple[int, int]:

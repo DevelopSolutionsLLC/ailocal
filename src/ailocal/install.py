@@ -621,8 +621,9 @@ def _write_agent(label: str, program: list[str], *, keep_alive: bool = False,
 
 #: Restart com.ailocal.ollama after a cask upgrade (#76) or a freeze (#253).
 #: WatchPaths races (launchd.plist(5)): wait for the binaries, rerun every
-#: 5 min. Only timeouts (curl exit 28) count as frozen; SIGQUIT saves a
-#: goroutine dump in the error log. The AILOCAL_* overrides are for tests.
+#: 5 min. Only a minute of timeouts (curl exit 28) counts as frozen: a Mac
+#: that swaps can stall for less. SIGQUIT saves a goroutine dump in the error
+#: log. lsof -b: a dead network volume must not block it. AILOCAL_*: tests.
 OLLAMA_WATCH = """\
 bin=$1 lsof=${AILOCAL_LSOF:-/usr/sbin/lsof} launchctl=${AILOCAL_LAUNCHCTL:-/bin/launchctl}
 curl=${AILOCAL_CURL:-/usr/bin/curl} job="gui/$(id -u)/com.ailocal.ollama"
@@ -633,19 +634,19 @@ for _ in 1 2 3 4 5 6 7 8 9 10 11 12; do
   sleep 5
 done
 [ -x "$want" ] || exit 0
-pid=$("$lsof" -nP -tiTCP:11434 -sTCP:LISTEN | head -n 1)
+pid=$("$lsof" -b -w -nP -tiTCP:11434 -sTCP:LISTEN | head -n 1)
 [ -n "$pid" ] || exit 0
-running=$("$lsof" -p "$pid" -a -d txt -Fn | sed -n 's/^n//p' | head -n 1)
+running=$("$lsof" -b -w -p "$pid" -a -d txt -Fn | sed -n 's/^n//p' | head -n 1)
 if [ "$running" != "$want" ]; then
   echo "restarting com.ailocal.ollama: $running -> $want"
   exec "$launchctl" kickstart -k "$job"
 fi
 "$launchctl" print "$job" | grep -q "[[:space:]]pid = $pid\\$" || exit 0
-for _ in 1 2 3; do
+for _ in 1 2 3 4 5 6; do
   "$curl" -s -o /dev/null -m 10 http://127.0.0.1:11434/api/version
   [ $? -eq 28 ] || exit 0
 done
-echo "restarting com.ailocal.ollama: pid $pid answered none of three requests"
+echo "restarting com.ailocal.ollama: pid $pid answered no request for a minute"
 kill -QUIT "$pid"
 sleep 5
 kill -0 "$pid" 2>/dev/null || exit 0
@@ -653,12 +654,19 @@ exec "$launchctl" kickstart -k "$job"
 """
 
 
+def ollama_watch_command(binary: str) -> list[str]:
+    """Return the watcher's command, or [] if the binary is no cask link."""
+    real = Path(os.path.realpath(binary))
+    if len(real.parents) > 2 and real.parents[2].name == "Caskroom" and Path(binary).is_symlink():
+        return ["/bin/sh", "-c", OLLAMA_WATCH, "ollama-watch", binary]
+    return []
+
+
 def _write_ollama_watch_agent(binary: str) -> None:
     """Watch the cask's Caskroom; other binaries need no watcher: remove it."""
     real = Path(os.path.realpath(binary))
-    if len(real.parents) > 2 and real.parents[2].name == "Caskroom" and Path(binary).is_symlink():
-        _write_agent("com.ailocal.ollama-watch", ["/bin/sh", "-c", OLLAMA_WATCH, "ollama-watch", binary],
-                     watch=[str(real.parents[1])], interval=300)
+    if command := ollama_watch_command(binary):
+        _write_agent("com.ailocal.ollama-watch", command, watch=[str(real.parents[1])], interval=300)
         ok(f"com.ailocal.ollama-watch restarts the server after a freeze or an upgrade of {real.parents[1]}")
     elif (path := LA_DIR / "com.ailocal.ollama-watch.plist").exists():
         _bootout("com.ailocal.ollama-watch")
@@ -736,8 +744,9 @@ def remove_login_agents() -> None:
     step("Removing ailocal startup LaunchAgents")
     for label in AGENTS + RETIRED_AGENTS:
         _bootout(label)
-        (LA_DIR / f"{label}.plist").unlink(missing_ok=True)
-        ok(f"removed {label}")
+        if (plist := LA_DIR / f"{label}.plist").exists():
+            plist.unlink()
+            ok(f"removed {label}")
     for key in sorted(set(OLLAMA_ENV) | {"OLLAMA_NUM_PARALLEL"}):
         _run("launchctl", "unsetenv", key, capture=True, timeout=5)
     ok("cleared the OLLAMA_* session environment com.ailocal.ollama-env published")
@@ -754,7 +763,7 @@ def prune_owned_runtimes() -> list[str]:
     from .ollama_patch import remove
     removed, preserved = remove()
     return ([f"✓ removed owned Ollama runtime {p}" for p in removed]
-            + [f"⚠ preserved modified or unrecognized runtime {p}" for p in preserved])
+            + [f"⚠ kept a modified or unrecognized runtime; delete it yourself if you do not use it: {p}" for p in preserved])
 
 
 def _clear_legacy_app_override() -> None:
@@ -810,7 +819,7 @@ def _ollama_is_current(binary: str) -> bool:
         job = _run("launchctl", "print", f"gui/{os.getuid()}/com.ailocal.ollama", capture=True)
         if job.returncode or not re.search(r"(?m)^\s*state = running\s*$", job.stdout):
             return False
-        return http_json(f"{policy.ollama_url()}/api/version", timeout=2).get("version") == _ollama_binary_version(binary)
+        return http_json(f"{policy.ollama_url()}/api/version", timeout=10).get("version") == _ollama_binary_version(binary)
     except (OSError, ValueError, RuntimeError, Unreachable, subprocess.SubprocessError):
         return False
 
@@ -854,7 +863,7 @@ def _activate_ollama(binary: str) -> None:
 def _port_owner() -> tuple[str, str]:
     """Return (pid on :11434, com.ailocal.ollama pid); either may be ""/"-"."""
     from .checks.services import ollama_listener_pid
-    holder = ollama_listener_pid(timeout=None)
+    holder = ollama_listener_pid()
     agent = next((line.split()[0] for line in command_output("launchctl", "list").splitlines()
                   if line.endswith("\tcom.ailocal.ollama")), "")
     return holder, agent
@@ -975,13 +984,15 @@ def pull_models() -> int:
         warn(f"Only {free} GB free; this profile needs ~{required} GB")
 
     step("Installing/updating Ollama models")
-    from .model_sources import verify_load
+    from .model_sources import loaded, verify_load
     failed = False
     for tag in sorted(wanted):
         if size_of(tag)[1]:
-            succeeded = verify_load(tag)
+            # A second load would evict it from under the session using it.
+            in_use = tag in loaded()
+            succeeded = in_use or verify_load(tag)
             if succeeded:
-                ok(f"{tag}  (already installed; load checked)")
+                ok(f"{tag}  (already installed; {'in use' if in_use else 'load checked'})")
         else:
             if tag in sources:
                 from .model_sources import install as import_model
@@ -1069,7 +1080,7 @@ def _write_env(assume_yes: bool) -> None:
              f"{environment.generated_file()}; copy provider keys you still need into "
              f"{environment.user_file()} and delete it")
     environment.ensure()
-    ok(f"generated secrets in {environment.generated_file()} (chmod 600)")
+    ok(f"secrets in {environment.generated_file()} (chmod 600)")
     ok(f"your keys and overrides in {environment.user_file()} (chmod 600)")
 
 
@@ -1280,7 +1291,7 @@ def audit() -> list:
                       f"gui/{os.getuid()}/com.ailocal.ollama")
     elif holder and any(
             "(deleted)" in line and str(LOG_DIR) in line
-            for line in command_output("lsof", "-p", holder).splitlines()):
+            for line in command_output("lsof", "-b", "-w", "-p", holder, timeout=15).splitlines()):
         flag("STALE", "server is writing to a deleted log file",
              LOG_DIR, f"launchctl kickstart -k gui/{os.getuid()}/com.ailocal.ollama")
     else:
@@ -1378,7 +1389,7 @@ def cmd_install(argv: list[str]) -> int:
         warn(f"--reset-config replaced your edited files; originals saved to "
              f"{report['backup']}")
     for rel in report["preserved"]:
-        dim(f"kept {rel} (edited since install)")
+        dim(f"kept {rel}: yours differs from the shipped default (--reset-config takes that)")
     for rel in report["absent"]:
         dim(f"absent {rel} (shipped default you removed)")
     for rel in report["retired"]:
@@ -1491,7 +1502,9 @@ def cmd_install(argv: list[str]) -> int:
     step("Pulling pinned Docker images")
     try:
         runtime.compose("pull")
-        runtime.cmd_start([])
+        if runtime.cmd_start([]):
+            warn("The proxy did not answer yet; the models are installed next and the check at the end decides. "
+                 "Its messages: docker logs ailocal-litellm")
     except subprocess.SubprocessError:
         warn("Docker rollout failed; installation is incomplete. "
              "Resolve the Docker error above, then re-run ailocal install.")

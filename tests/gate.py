@@ -23,6 +23,8 @@ from ailocal.checks import services as S
 RES = "src/ailocal/resources"
 # Shell suites call this interpreter, not an `ailocal` on PATH.
 os.environ.setdefault("AILOCAL_PY", sys.executable)
+#: Seconds after which a suite that never ends is a failure.
+STUCK_S = 1800
 SLOW_S = int(os.environ.get("AILOCAL_GATE_SLOW_S", "10"))
 ROOT_ALLOWED = {".gitignore", "AGENTS.md", "CHANGELOG.md", "LICENSE",
                 "README.md", "pyproject.toml",
@@ -201,7 +203,11 @@ def _pyright_clean(repo: pathlib.Path) -> tuple[int, str]:
                                  text=True) for k, c in runs.items()}
     bad = []
     for name, proc in procs.items():
-        out, err = proc.communicate()
+        try:
+            out, err = proc.communicate(timeout=600)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            out, err = proc.communicate()
         try:
             report = json.loads(out)
         except ValueError:
@@ -266,8 +272,11 @@ def _gate(argv: list[str]) -> int:
                 except Exception as exc:  # noqa: BLE001
                     rc, out = 1, f"{type(exc).__name__}: {exc}"
             else:
-                r = subprocess.run(runner, cwd=repo, capture_output=True, text=True)
-                rc, out = r.returncode, r.stdout + r.stderr
+                try:
+                    r = subprocess.run(runner, cwd=repo, capture_output=True, text=True, timeout=STUCK_S)
+                    rc, out = r.returncode, r.stdout + r.stderr
+                except subprocess.TimeoutExpired as exc:
+                    rc, out = 1, f"{(exc.stdout or b'').decode(errors='replace')}\nError: no end after {STUCK_S}s"
             seconds = int(time.monotonic() - started)
             mark = (f" \033[33m[{seconds}s]\033[0m" if seconds >= SLOW_S
                     else f" ({seconds}s)" if seconds >= 2 else "")

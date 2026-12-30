@@ -148,13 +148,14 @@ def main():
                              signal.SIGQUIT: (131, "", False, True, False, []),
                              signal.SIGINT: (9, "finished", False, True, False, [])},
                     "a closed terminal or a kill ends the client and deletes the key; Ctrl-C is the client's", repr(ends))
-    profile = {"primary": {"context_input": 100, "max_output": 20}, "completion": {"context_input": 10, "max_output": 5}}
+    profile = {"primary": {"active": "qwen4:35b", "context_input": 100, "max_output": 20},
+               "completion": {"active": "x:1b", "context_input": 10, "max_output": 5}}
     with patch.object(policy, "active_tier", return_value="64gb"), \
             patch.object(generation, "load_models_yaml", return_value=profile):
         entries = opencode.model_entries(opencode.local_models())
     suite.check(entries == {"ailocal-primary": {"limit": {"context": 120, "input": 100, "output": 20},
-                                                "capabilities": {"tools": True}}},
-                "a full install offers the active profile's chat roles with their limits", repr(entries))
+                                                "capabilities": {"tools": True}, "name": "ailocal-primary · qwen4:35b"}},
+                "a full install offers the active profile's chat roles with their models' names and limits", repr(entries))
     return suite.report()
 
 

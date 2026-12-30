@@ -4,6 +4,7 @@
 Writes only temp roots; never reaches this machine's Docker or Ollama.
 """
 import contextlib
+import hashlib
 import io
 import json
 import socket
@@ -30,13 +31,55 @@ check, po = S.check, patch.object
 quiet = lambda: contextlib.redirect_stdout(io.StringIO())  # noqa: E731
 
 
+def stopped_pulls() -> dict[str, bool]:
+    """Return which imports install when Ollama ends the pull early (#261)."""
+    parts = {"weights": b"w", "picture part": b"p"}
+    pins = {name: hashlib.sha256(data).hexdigest() for name, data in parts.items()}
+    recipe = {"model": "hf.co/fixture/model:w.gguf", "sha256": pins["weights"], "renderer": "qwen4", "parser": "qwen4",
+              "projector_model": "hf.co/fixture/model:p.gguf", "projector_sha256": pins["picture part"]}
+    bare = {key: value for key, value in recipe.items() if not key.startswith("projector")}
+    cases = {"reviewed weights, pull ended after them": (recipe, parts), "pull ended before the weights": (recipe, {}),
+             "pull ended before the picture part": (recipe, {"weights": b"w"}), "stored weights changed": (recipe, {**parts, "weights": b"x"}),
+             "stored weights changed, pull complete": (recipe, {**parts, "weights": b"x"}),
+             "picture part without a pin": (bare, parts), "not from Hugging Face": ({**recipe, "model": "fixture:q4"}, parts)}
+    got, asked = {}, []
+    for label, (recipe, stored) in cases.items():
+        with tempfile.TemporaryDirectory() as box, po(M.policy, "state_root", return_value=Path(box)), \
+                po(M.policy, "ollama_model_store", return_value=Path(box)), po(M.policy, "ollama_binary", return_value="ollama"), \
+                po(M, "verify_load", return_value=True), po(M.subprocess, "run", return_value=NS(returncode=int("complete" not in label))), \
+                po(M, "_digest", return_value="sha256:n"):
+            blobs = Path(box) / "blobs"
+            blobs.mkdir()
+            for name, data in stored.items():
+                (blobs / f"sha256-{pins[name]}").write_bytes(data)
+
+            def answer(request, _blobs=blobs, **k):
+                asked.append((request.full_url.rpartition("/")[2], json.loads(request.data)))
+                return io.BytesIO(json.dumps({"status": "success", "renderer": "qwen4", "parser": "qwen4", "modelfile":
+                                              "".join(f"FROM {_blobs / ('sha256-' + pin)}\n" for pin in pins.values())}).encode())
+            with po(M.urllib.request, "urlopen", side_effect=answer), quiet():
+                got[label] = bool(M.install("fixture:s", recipe)) and bool(M.current("fixture:s", recipe))
+            if label.startswith("stored weights changed"):
+                got[f"nothing damaged stays: {label}"] = not (blobs / f"sha256-{pins['weights']}").exists()
+    made = [body["files"] for path, body in asked if path == "create"]
+    got["only the checked files are used"] = made == [{"model.gguf": "sha256:" + pins["weights"],
+                                                      "mmproj.gguf": "sha256:" + pins["picture part"]}]
+    got["nothing unlisted is deleted"] = "delete" not in [path for path, _ in asked]
+    return got
+
+
 def native_gguf():
     S.section("native GGUF aliases bind the reviewed pins (#87)")
-    native = {"model": "hf.co/fixture/model:weights.gguf", "sha256": "d" * 64, "renderer": "qwen3.5", "parser": "qwen3.5"}
-    paired = {**native, "draft_model": "hf.co/fixture/model:head.gguf", "draft_sha256": "f" * 64}
-    visual = {**paired, "projector_model": "hf.co/fixture/model:mmproj.gguf", "projector_sha256": "c" * 64}
-    blobs = M.policy.ollama_model_store() / "blobs"
-    target, head, wrong, proj = (blobs / ("sha256-" + c * 64) for c in "dfec")
+    pin = {c: hashlib.sha256(c.encode()).hexdigest() for c in "dfeca"}
+    native = {"model": "hf.co/fixture/model:weights.gguf", "sha256": pin["d"], "renderer": "qwen3.5", "parser": "qwen3.5"}
+    paired = {**native, "draft_model": "hf.co/fixture/model:head.gguf", "draft_sha256": pin["f"]}
+    visual = {**paired, "projector_model": "hf.co/fixture/model:mmproj.gguf", "projector_sha256": pin["c"]}
+    store = tempfile.TemporaryDirectory()
+    blobs = Path(store.name) / "blobs"
+    blobs.mkdir()
+    for c, digest in pin.items():
+        (blobs / f"sha256-{digest}").write_text(c)
+    target, head, wrong, proj = (blobs / f"sha256-{pin[c]}" for c in "dfec")
     show = lambda mf: io.BytesIO(json.dumps({"modelfile": mf, "renderer": "qwen3.5", "parser": "qwen3.5"}).encode())  # noqa: E731
 
     def daemon(modelfile):
@@ -53,25 +96,65 @@ def native_gguf():
     single = lambda m: f"FROM {target}\n"  # noqa: E731
     pair = lambda m: f"FROM {head}\n" if m == paired["draft_model"] else f"FROM {target}\nDRAFT {head}\n"  # noqa: E731
     cases = {"reviewed target, head and projector": ("fixture:ok", visual, trio(f"FROM {target}\nDRAFT {head}\nFROM {proj}\n")),
-             "different weight digest": ("fixture:w", {**native, "sha256": "e" * 64}, single),
+             "different weight digest": ("fixture:w", {**native, "sha256": pin["e"]}, single),
              "wrong FROM hiding the target in TEMPLATE": ("fixture:t", native,
                                                           lambda m: f'FROM {wrong}\nTEMPLATE """\nFROM {target}\n"""\n'),
-             "mismatched draft digest": ("fixture:d", {**paired, "draft_sha256": "a" * 64}, pair),
-             "create that omits DRAFT": ("fixture:o", {**paired, "draft_sha256": "d" * 64}, single),
-             "mismatched projector digest": ("fixture:p", {**visual, "projector_sha256": "a" * 64},
+             "mismatched draft digest": ("fixture:d", {**paired, "draft_sha256": pin["a"]}, pair),
+             "create that omits DRAFT": ("fixture:o", {**paired, "draft_sha256": pin["d"]}, single),
+             "mismatched projector digest": ("fixture:p", {**visual, "projector_sha256": pin["a"]},
                                              trio(f"FROM {target}\nDRAFT {head}\nFROM {proj}\n")),
              "publisher's projector instead of the reviewed one": ("fixture:u", visual,
                                                                   trio(f"FROM {target}\nDRAFT {head}\nFROM {wrong}\n"))}
     got = {}
-    with tempfile.TemporaryDirectory() as box, po(M.policy, "state_root", return_value=Path(box)), \
+    with store as box, po(M.policy, "state_root", return_value=Path(box)), po(M.policy, "ollama_model_store", return_value=Path(box)), \
             po(M.policy, "ollama_binary", return_value="ollama"), po(M, "verify_load", return_value=True), \
             po(M.subprocess, "run", return_value=NS(returncode=0)), po(M, "_digest", return_value="sha256:n"):
         for label, (tag, recipe, modelfile) in cases.items():
             with daemon(modelfile), quiet():
                 got[label] = bool(M.install(tag, recipe)) and bool(M.current(tag, recipe))
-    want = {label: label.startswith("reviewed") for label in cases}
-    check(got == want, "only an alias whose weights, head and projector match the reviewed digests installs",
-          repr({k: v for k, v in got.items() if v != want[k]}))
+        # A library build brings its own head; Ollama cannot load two.
+        own = {**native, "draft_model": native["model"], "draft_sha256": pin["f"]}
+        with daemon(lambda m: f"FROM {target}\nDRAFT {head}\n") as asked, quiet():
+            got["reviewed head of the library build itself"] = bool(M.install("fixture:l", own)) and \
+                not any(b"draft_files" in call.args[0].data for call in asked.call_args_list)
+    want = {label: label.startswith("reviewed") for label in got}
+    loads = checked_models()
+    stopped = stopped_pulls()
+    check(got == want and loads == {"busy reported": (0, ["idle:1b"]), "server silent": (0, ["busy:1b", "idle:1b"])}
+          and stopped == {label: label.startswith(("reviewed", "only", "nothing")) for label in stopped},
+          "only an alias whose weights, head and projector match the reviewed digests installs, also when the pull ends "
+          "after them (#261); install loads each installed model to check it, except one that Ollama holds in memory (#260)",
+          repr(({k: v for k, v in got.items() if v != want[k]}, stopped, loads)))
+
+
+def checked_models():
+    """Return which installed models install loads to check them."""
+    roles = {name: {"model": f"{name}:1b"} for name in ("busy", "idle")}
+    replies = {"busy reported": {"return_value": (200, b'{"models": [{"name": "busy:1b"}]}')},
+               "server silent": {"side_effect": OSError("down")}}
+    got = {}
+    for label, reply in replies.items():
+        with po(I.policy, "ollama_binary", return_value="ollama"), po(I, "command_output", return_value="listed"), \
+                po(I.policy, "effective_summary", return_value={"roles": roles}), po(M, "http_fetch", **reply), \
+                po(I, "_installed_models", return_value={"busy:1b": 1.0, "idle:1b": 1.0}), \
+                po(M, "verify_load", return_value=True) as load, quiet():
+            got[label] = I.pull_models(), [c.args[0] for c in load.call_args_list]
+    return got
+
+
+def silent_start():
+    """Return exit code and success message of starts nothing answers."""
+    from ailocal import generation, opencode_setup, runtime, tls
+    got = {}
+    for label, (ready, lan, problem) in {"proxy silent": (False, "", ""), "sidecar silent": (True, "192.168.1.9", "no answer")}.items():
+        out = io.StringIO()
+        with tempfile.TemporaryDirectory() as box, po(runtime.policy, "state_root", return_value=Path(box)), \
+                po(runtime, "_require_tls", return_value=(lan, [])), po(runtime, "_preflight"), po(generation, "main", return_value=0), \
+                po(runtime, "_running", return_value=[]), po(runtime, "compose"), po(runtime, "_config_fingerprint", return_value="x"), \
+                po(runtime, "wait_ready", return_value=ready), po(tls, "url", return_value="https://lan"), po(tls, "probe", return_value=problem), \
+                po(tls, "trust_note", return_value="ca"), po(opencode_setup, "refresh"), po(I.time, "sleep"), contextlib.redirect_stdout(out):
+            got[label] = runtime.cmd_start([]), "ailocal is running" in out.getvalue()
+    return got
 
 
 def provenance():
@@ -173,7 +256,7 @@ def activation():
         restored = target.read_bytes() == b"previous"
     got = watched()
     wrong = {name: got[name] for name, want in {
-        "frozen": (True, False, 3), "stubborn": (False, True, 3), "healthy": (False, False, 1),
+        "frozen": (True, False, 6), "stubborn": (False, True, 6), "healthy": (False, False, 1),
         "refused": (False, False, 1), "foreign": (False, False, 0), "upgraded": (False, True, 0)}.items() if got[name][:3] != want}
     check("last exit code = 78" in err and "private-value" not in err and restored and not wrong
           and any(c.args[:2] == ("launchctl", "bootstrap") for c in r.call_args_list),
@@ -197,15 +280,18 @@ def loopback():
 
 
 def teardown():
-    S.section("destructive commands need consent")
+    S.section("lifecycle commands: consent and exit codes")
     from ailocal import clients, runtime
     # Removals are patched: a regression is recorded, never run on this host.
     with po(runtime, "_confirm", return_value=False), po(runtime, "compose") as compose_call, \
             po(I, "remove_login_agents") as agents, po(clients, "remove_client_writes", return_value=[]) as writes, \
             quiet():
         declined = runtime.cmd_teardown([]), runtime.cmd_stop(["--volumes"])
-    check(declined == (1, 1) and not (compose_call.called or agents.called or writes.called),
-          "a declined teardown or volume wipe exits 1 and changes nothing", repr(declined))
+    starts = silent_start()
+    check(declined == (1, 1) and not (compose_call.called or agents.called or writes.called)
+          and starts == {"proxy silent": (1, False), "sidecar silent": (1, False)},
+          "a declined teardown or volume wipe exits 1 and changes nothing; a start whose proxy or TLS sidecar never "
+          "answers exits 1 and does not say that ailocal is running (#260)", repr((declined, starts)))
 
 
 def main() -> int:

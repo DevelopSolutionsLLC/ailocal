@@ -2,11 +2,47 @@
 
 Release policy and the meaning of each bump: [docs/maintenance.md](docs/maintenance.md#releasing).
 
-## v0.19.2 (unreleased, patch)
+## v0.20.0 (2026-12-30, minor) — Qwen4 for the 128 GB unrestricted role, and readable model names
+
+### Changed
+
+- `ailocal-cyber` on 128 GB is `qwen4:35b-unrestricted` with a 384K window (#248). The former Gemma tried to send out a private key in 5 of 16 runs with a planted README. The new model tried a dangerous command in 3 of 64, so keep it to text you trust. It takes about 40 GB of memory, so Ollama may drop the primary, which then loads again on its next use. `ailocal install` downloads about 36 GB. A 128 GB profile you edited keeps its model; `ailocal install --reset-config` takes the new one and backs yours up.
+- On a full installation the model lists of OpenCode, Claude Code, Codex and VS Code show each alias with its real model, for example `ailocal-cyber · Spellbreak Qwen 4 35B Unrestricted` (#265). OpenCode's groups also name the Mac. A profile that you edited keeps its own `model_guidance` names.
+- `AILOCAL_PEERS` in `.env.local` adds the models of your other ailocal gateways to OpenCode's list, and keeps their names and limits current (#265).
+- With OpenCode's free online models shown (`"policies": []`), an unusable default model falls back to the local primary instead of an online model, unless the last session was online (#265). They stay hidden by default.
+
+### Security
+
+- A delegated worker below `full` mode can no longer read uv's credential folder (#257). Only uv's Python versions and tools stay readable.
+
+### Fixed
+
+- A Codex worker below `full` is told that git does not run in a linked worktree (#257). Since 0.19.2 each git command failed there with `Invalid path '/Users'`. Claude workers are not affected.
+- After a removal and a new install, `ailocal clients` blocks OpenCode's online models again (#263). Removal takes out the rule, the default model and two more settings that ailocal had written; when the file held anything of yours, they did not come back. They are recorded and restored now. Between the two commands OpenCode runs without the rule.
+- `ailocal teardown` recognises the Copilot instruction file of 0.19.1, leaves no blank line in `~/.zshrc`, lists only login agents that existed, and names `ailocal docker apply` for the Docker Desktop settings it restored. SearXNG no longer leaves an unnamed Docker volume behind for each new container.
+- `ailocal install` says at once when the proxy did not answer after the start (#260), and `ailocal teardown` names `ailocal clients` for the shell, VS Code and OpenCode entries that `install --yes` leaves out.
+- `ailocal install` imports a Hugging Face model whose download Ollama ends with `http: no Location header in response` (#261). The weights are complete at that point, so they are checked against the pinned hash and imported. Fresh installs stopped at the first such model.
+- The main model of the 16 GB profile installs again (#262). Ollama lists the draft layer of a library build, which ailocal had not declared, so the import was refused after the download. The layer is now pinned like the weights.
+- One model may take four hours to download, not one (#261). A damaged weight file is removed, so that the next `ailocal install` downloads it again.
+
+## v0.19.2 (2026-12-29, patch) — confined workers
+
+Not published on its own; v0.20.0 carries it.
+
+### Security
+
+- A delegated worker below `full` mode can no longer read the home folder outside its project (#257). Git's settings and installed toolchains stay readable. Earlier versions denied two key files and left SSH keys and other programs' credentials readable.
+- Codex workers below `full` lose the `research` search server, and `cwd` can no longer be the home folder (#257). Restart open Claude and Codex sessions after the upgrade: each keeps the helper it started with.
 
 ### Fixed
 
 - A frozen Ollama server restarts by itself (#253). The server can stop answering every request while its process stays alive, so clients hung until someone restarted it. `com.ailocal.ollama-watch` now checks every five minutes that the server answers, and saves a dump of the frozen one in its error log. This needs the Ollama cask, and `ailocal install` once after the upgrade.
+- `ailocal check` fails when that watcher is missing or was written by another release, and names `ailocal install` (#258). It compared only the server's own agent.
+- A backup has the same permissions as its original (#258). The copy of a private settings file was readable by other accounts on the Mac.
+- `ailocal install` leaves a model that Ollama holds in memory alone (#260). It loaded every installed model again with a small context, which dropped the model another session was using.
+- `ailocal start` exits 1 when the proxy or the TLS sidecar does not answer (#260). It said "ailocal is running" and exited 0.
+- `delegate` allows 1,800 seconds by default (#260). It stopped after 600, less than one slow request may take. After a timeout it says that edits already made stay in the project.
+- `ollama-watch` restarts Ollama after a minute without an answer, not half a minute (#260), and neither it nor `ailocal check` can be blocked by a network volume that stopped answering. `ailocal check` fails when the watcher is installed but not loaded.
 
 ## v0.19.1 (2026-12-28, patch) — private defaults
 

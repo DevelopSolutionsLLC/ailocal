@@ -186,7 +186,7 @@ def backup(path: Path) -> bool:
     if not path.is_file():
         return False
     dest = path.with_name(f"{path.name}.bak.{datetime.now():%Y%m%d_%H%M%S}")
-    shutil.copyfile(path, dest)
+    shutil.copy(path, dest)  # with its mode: a 0600 original may hold a key
     warn(f"Backed up: {path.name} → {dest.name}")
     olds = sorted(path.parent.glob(f"{path.name}.bak.*"), reverse=True)
     for stale in olds[BACKUP_KEEP:]:
@@ -424,7 +424,7 @@ def vscode_provider_document(existing: list, models: dict) -> list:
             continue  # FIM is an API capability, not a picker model.
         geometry = policy.geometry(info.get("context_input"), info.get("max_output"))
         model = {"id": "ailocal-" + role,
-                 "name": policy.capability_description(info, info.get("guidance", {})),
+                 "name": policy.capability_label("ailocal-" + role, policy.model_name(info, info.get("guidance", {}))),
                  "url": BASE_URL.rstrip("/") + "/v1/chat/completions",
                  "toolCalling": True,
                  "vision": "image" in info.get("guidance", {}).get("input_modalities", ["text"]),
@@ -454,6 +454,8 @@ def _provider_group(models_json: Path, dry: bool) -> None:
     if dry:
         print(f"  would write: {json.dumps(merged)}")
         return
+    if merged != existing:
+        backup(models_json)
     _write_json(models_json, merged, "\t")
     if merged[-1].get("apiKey"):
         info("native Custom Endpoint configured; API key reference preserved")
@@ -527,13 +529,14 @@ def install_vscode(argv: list[str]) -> int:
         return VSCODE_FAILED
 
     print("\n  NOT verifiable from a script, and not claimed: whether a VS Code")
-    print("  CHAT TURN reaches the model. That needs the GUI — run")
+    print("  CHAT TURN reaches the model: choose an ailocal model there and send a message.")
     return VSCODE_OK
 
 
 #: SHA-256 of past Copilot instruction heads; a match is provably ailocal's.
-#: tests/clients.py recomputes the set from git history (#108).
+#: A release that changes the head adds the hash of the head it replaces.
 RETIRED_COPILOT_HEADS = frozenset({
+    "c584bfd8e2f9c4a4859c81c16fb207860838881578029c3e99116cfb5494be42",  # 0.19.1
     "88df9fba7fbcae78e1f0c194a249902ecd2a324f453319c01b7bea48f2259807",  # c73ea03
 })
 
@@ -1058,7 +1061,8 @@ def remove_client_writes(dry: bool = False) -> list[str]:
     rc = _zshrc()
     if rc.is_file():
         text = rc.read_text(encoding="utf-8")
-        kept = [ln for ln in text.splitlines(keepends=True)
+        # The finalize line was appended after one blank line; both go.
+        kept = [ln for ln in text.replace(f"\n\n{_FINALIZE_LINE}\n", "\n").splitlines(keepends=True)
                 if "# ailocal-configure" not in ln and "# ailocal-finalize" not in ln]
         if "".join(kept) != text:
             if not dry:

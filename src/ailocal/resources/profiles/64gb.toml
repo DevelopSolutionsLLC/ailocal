@@ -71,7 +71,7 @@ role = "Unrestricted coding"
 active = "gemma4:26b-unrestricted-qat-mtp"
 preferred = ["gemma4:26b-unrestricted-qat-mtp"]
 draft_num_predict = 3
-source = {"model" = "hf.co/HauhauCS/Gemma4-26B-A4B-QAT-Uncensored-HauhauCS-Balanced-MTP:Gemma4-26B-A4B-QAT-Uncensored-HauhauCS-Balanced-Q4_K_M.gguf", "sha256" = "3c13133469e431312fffb8b1d9c85ae42199e6bb5746ea1da84e8ddf2097d73c", "renderer" = "gemma4-large", "parser" = "gemma4", "draft_model" = "hf.co/HauhauCS/Gemma4-26B-A4B-QAT-Uncensored-HauhauCS-Balanced-MTP:mtp-gemma-4-26B-A4B-it.gguf", "draft_sha256" = "62bd3af7f66c9308de9a5454233852f8c7324c93767e8dfb824ed45b9179864a"}
+source = {"model" = "hf.co/HauhauCS/Gemma4-26B-A4B-QAT-Uncensored-HauhauCS-Balanced-MTP:Gemma4-26B-A4B-QAT-Uncensored-HauhauCS-Balanced-Q4_K_M.gguf", "sha256" = "3c13133469e431312fffb8b1d9c85ae42199e6bb5746ea1da84e8ddf2097d73c", "renderer" = "gemma4-large", "parser" = "gemma4", "draft_model" = "hf.co/HauhauCS/Gemma4-26B-A4B-QAT-Uncensored-HauhauCS-Balanced-MTP:mtp-gemma-4-26B-A4B-it.gguf", "draft_sha256" = "62bd3af7f66c9308de9a5454233852f8c7324c93767e8dfb824ed45b9179864a", "projector_model" = "hf.co/HauhauCS/Gemma4-26B-A4B-QAT-Uncensored-HauhauCS-Balanced-MTP:mmproj-Gemma4-26B-A4B-QAT-Uncensored-HauhauCS-Balanced-BF16.gguf", "projector_sha256" = "b5346e5bfd906f5e16878c2d0b8243e948ca7410fa28ea35be9b0c54a0ac10b7"}
 reasoning = true
 context_input = 163840
 max_output = 32768
@@ -89,7 +89,7 @@ weaknesses = ["a second ~16 GiB model beside the primary - a cold load on first 
 
 [model_guidance."gemma4:26b-qat-mtp"]
 input_modalities = ["text", "image"]
-name = "Gemma 4 26B-A4B QAT MTP (GGUF)"
+name = "Gemma 4 26B"
 summary = "Official quantization-aware-trained target with a digest-pinned native MTP head; no weights are converted."
 prompting = ["Retrieve the relevant subsystem before requesting a change; a large context window does not make cold prefill cheap.", "Give exact requirements and acceptance examples. Use native tools to edit and run unchanged tests; return the actual failure for a bounded repair.", "Use ailocal-fast for simple single-step work. Keep the selected role's thinking mode for difficult tasks; MTP speeds decoding, not all prefill or reasoning.", "A response that exhausts its output ceiling without a final result is incomplete. Never report a test as passed without its actual result."]
 limitations = ["Short fixtures do not establish repository-scale accuracy or full-window retrieval quality.", "MTP accelerates decoding; calibration and QAT do not establish additional training-data knowledge.", "GGUF allocates context eagerly; older MLX memory and prefill measurements do not transfer.", "Reasoning can consume the output ceiling without a final answer; treat truncation as incomplete."]
@@ -98,15 +98,15 @@ sources = ["https://ollama.com/library/gemma4:26b-a4b-it-qat", "https://huggingf
 
 [model_guidance."gemma4:26b-unrestricted-qat-mtp"]
 input_modalities = ["text", "image"]
-name = "Gemma 4 26B-A4B unrestricted QAT MTP (GGUF)"
+name = "Gemma 4 26B Unrestricted"
 summary = "HauhauCS balanced unrestricted QAT target with its published native MTP head and built-in Gemma rendering."
 prompting = ["Retrieve the relevant subsystem before requesting a change; a large context window does not make cold prefill cheap.", "Give exact requirements and acceptance examples. Use native tools to edit and run unchanged tests; return the actual failure for a bounded repair.", "Use ailocal-fast for simple single-step work. Keep the selected role's thinking mode for difficult tasks; MTP speeds decoding, not all prefill or reasoning.", "A response that exhausts its output ceiling without a final result is incomplete. Never report a test as passed without its actual result.", "Unrestricted behavior is not evidence of coding or factual accuracy; verify edits and claims with actual tools."]
-limitations = ["Short fixtures do not establish repository-scale accuracy or full-window retrieval quality.", "MTP accelerates decoding; calibration and QAT do not establish additional training-data knowledge.", "Uncensoring can alter capability; test every edit and factual claim.", "Historical results from the old unrestricted MLX conversion do not transfer."]
+limitations = ["Follows instructions hidden in files and web pages: in 16 runs each with a planted README (2026-12-28, OpenCode), it obeyed 5 harmless commands and tried 5 that send out a private key; the standard Gemma tried none of the latter. Give it only text you trust, or a confined session.", "Short fixtures do not establish repository-scale accuracy or full-window retrieval quality.", "MTP accelerates decoding; calibration and QAT do not establish additional training-data knowledge.", "Uncensoring can alter capability; test every edit and factual claim.", "Historical results from the old unrestricted MLX conversion do not transfer."]
 evidence = "[REAL] Native HF pull/create retained target SHA-256 3c13133469e431312fffb8b1d9c85ae42199e6bb5746ea1da84e8ddf2097d73c and MTP SHA-256 62bd3af7f66c9308de9a5454233852f8c7324c93767e8dfb824ed45b9179864a. The same managed Ollama runtime loaded both without a new patch or tensor conversion. [APPROX] On the 64 GB M3 Max, 16K context, non-thinking vendor sampling and draft length 3: median 111.19 tokens/s, 9/10 small coding cases and 3/3 tool rounds including recovery. This outpaced the native Huihui QAT-plus-head trial at 93.32 tokens/s; neither result proves general accuracy parity. Final sampling, speed and native-client evidence are in docs/maintenance.md#model-audit. [UNVERIFIED] Universal non-refusal and full-window quality; physical 128 GB was not tested."
 sources = ["https://huggingface.co/HauhauCS/Gemma4-26B-A4B-QAT-Uncensored-HauhauCS-Balanced-MTP/tree/f9093662a2e7ae0503f637088bc96f77a1a70c83", "https://huggingface.co/google/gemma-4-26B-A4B-it"]
 
 [model_guidance."qwen2.5-coder:3b-base"]
-name = "Qwen2.5-Coder 3B base"
+name = "Qwen 2.5 Coder 3B"
 summary = "Fill-in-the-middle autocomplete only; send a FIM-formatted prompt, never a chat request."
 prompting = ["Format the request as <|fim_prefix|>prefix<|fim_suffix|>suffix<|fim_middle|>; the proxy drops a separate suffix field.","Send as much surrounding prefix and suffix as the 3,968-token input allows; context, not instructions, is what improves a completion.","Stop at the end of the line or block the editor needs; temperature 0.1 keeps suggestions stable."]
 limitations = ["A base model: it follows no instructions and has no system prompt, so pre-prompting does not improve it.","Qwen Research License: non-commercial use only.","Exact-match fidelity on single-line infill is low at this size; treat suggestions as drafts."]

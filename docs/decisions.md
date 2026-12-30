@@ -259,3 +259,19 @@ Accepted 2026-12-24 (#238).
 **Rejected.** Homebrew's formula: it follows its own schedule (2.5.1 on 2026-12-24) and would move ahead of the tested version. LiteLLM discovery: it lists every compatibility alias, 18 entries for three models. Marking `ailocal-fast` as OpenCode's small model through `family`: OpenCode also reads that field for model-specific behaviour.
 
 **Revisit if** OpenCode reads limits from Ollama's running configuration, or its settings accept a CA file.
+
+## 027 Every model list names the model, and OpenCode's the machine
+
+Accepted 2026-12-30 (#265).
+
+**Context.** Every ailocal gateway serves the same aliases, so OpenCode's list showed several entries called `ailocal-primary`. A second gateway typed into the settings by hand had wrong limits after its profile changed.
+
+**Decision.** An entry is named `<alias> · <model>` and its group `ailocal · <machine>`, for example `ailocal-cyber · Spellbreak Qwen 4 35B Unrestricted` in `ailocal · m3`. The model's readable name is `model_guidance.name` in the profile. The proxy serves it as `display_name` in `/model/info`, where another gateway's ailocal reads it; a release without that field shows the selection name. Claude Code, Codex and VS Code use the same label. `AILOCAL_PEERS` lists the other gateways. ailocal writes one provider for each, with this machine's own key file, and refreshes it at every start. It owns only providers that use this key file and carry its name; one typed by hand is replaced only when `AILOCAL_PEERS` names it.
+
+**Online models.** The shipped default still hides OpenCode's free online provider, and an empty `policies` list is kept as the user's choice. OpenCode 2.6.1 has no error for a default model that it cannot resolve: it takes the last session's model, then the newest one. The local primary is therefore dated 2099-12-31. In a scratch profile whose default model did not exist, OpenCode chose a free online model without that date and the local primary with it ([REAL] 2026-12-30). The date does not help when the last session was online.
+
+**Limit.** A gateway that is off costs a start about 5 seconds. One that sends its answer very slowly has no total time limit.
+
+**Rejected.** LiteLLM discovery in OpenCode: it lists all 18 aliases and reports the input limit as the window. Raw model tags as aliases: every client would need a new setting after each profile change.
+
+**Revisit if** OpenCode reports an unresolved default model as an error; check the order again at each version change.

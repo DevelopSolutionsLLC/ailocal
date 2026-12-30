@@ -52,12 +52,12 @@ On a Mac without OpenCode settings, ailocal also sets these defaults, which are 
 
 | Setting | Effect |
 |---|---|
-| `model` | sessions start on `ailocal-primary`; `/models` lists the others |
-| `policies` | blocks OpenCode's free online models, which need no sign-in. OpenCode answers from one, without saying so, when the default model is unavailable |
+| `model` | sessions start on `ailocal-primary`; `/models` lists the others by alias and model, for example `ailocal-cyber · Spellbreak Qwen 4 35B Unrestricted` |
+| `policies` | hides OpenCode's free online models, which need no sign-in. `"policies": []` shows them |
 | `plugins` | hides OpenCode's own list of Ollama models. It offers the same models with Ollama's default window: 32,768 tokens instead of 163,840 on a 32 GB Mac (2026-12-24) |
 | `update` | turns off OpenCode's update notice; a new ailocal release brings the next tested version |
 
-**Online models** appear in `/models` after you sign in to a provider with `/connect`. A session that uses one sends its prompts and files there. To allow only local models, replace `policies` with:
+**Online models** appear in `/models` after you sign in to a provider with `/connect`; `"policies": []` adds OpenCode's free ones. ailocal keeps that empty list through every start, removal and new install. A session on an online model sends your prompts and the files it reads to that service, and the model name under the prompt is the only sign. OpenCode 2.6.1 gives no error when it cannot resolve the default model. It then takes the model of the last session, or else the newest one, and ailocal dates its primary so that this is the local one. A session can therefore start online when the last one was online, or when the `ailocal` provider is missing from the settings, and a model you pick stays picked for new sessions in that folder. To allow only local models, replace `policies` with:
 
 ```json
 "policies": [
@@ -66,7 +66,25 @@ On a Mac without OpenCode settings, ailocal also sets these defaults, which are 
 ]
 ```
 
+**Models on your other Macs** appear as a group of their own, for example `ailocal · m3`. Add their gateways to `~/.config/ailocal/.env.local`, separated by spaces, then run `ailocal clients opencode`:
+
+```sh
+AILOCAL_PEERS=https://m2.example.com:4443 https://m3.example.com:4443
+```
+
+The same line works on every Mac: each skips the gateway whose host name begins with its own local name. Every gateway listed receives this Mac's key, so list only your own; they must share that key (`ailocal key set`) and have a publicly trusted certificate. `ailocal start` reads their models and limits again; one that does not answer keeps its last entry. `opencode models` prints only identifiers, such as `m3/ailocal-primary`.
+
 **Existing settings** are changed only by `ailocal clients opencode`, after a backup, and gain only the provider. If your default model there is `ollama/…`, change it to `ailocal/ailocal-primary` for the profile's limits, and consider the `policies` entry above.
+
+**Shell commands** run without asking: OpenCode 2.6.1 allows every tool by default and asks only before reading `.env` files. A model that follows an instruction hidden in a file or web page therefore executes it. To approve each command, add this to the settings; it applies to every model, because a rule cannot name one:
+
+```json
+"permissions": [
+  {"action": "shell", "resource": "*", "effect": "ask"}
+]
+```
+
+**To start sessions on the unrestricted model**, set `"model": "ailocal/ailocal-cyber"`. ailocal keeps your choice. Read [what was measured for it](maintenance.md#model-audit) first.
 
 **An `opencode` from elsewhere** is never replaced. `ailocal check` names one that is older than the tested version. To use ailocal's, remove yours and run `ailocal clients opencode`.
 
@@ -120,14 +138,14 @@ ailocal uses VS Code's built-in [Custom Endpoint provider](https://code.visualst
 
 ## Profiles
 
-ailocal measures memory and selects a tier; every profile also serves `ailocal-cyber`, a separate unrestricted model that releases memory sooner when idle, and `ailocal-completion` for inline completion.
+ailocal measures memory and selects a tier; every profile also serves `ailocal-cyber`, a separate unrestricted model that releases memory sooner when idle and can follow instructions hidden in files or web pages, so use it only on text you trust, and `ailocal-completion` for inline completion.
 
 | Memory | Primary | Fast | Cyber | Completion |
 |---|---|---|---|---|
 | 16 GB | `qwen3.5:4b-mtp`, 96K | — | `qwen3.5:4b-unrestricted-mtp` | `qwen2.5-coder:1.5b-base` |
 | 32 GB | `qwen3.5:9b-calibrated-mtp`, 160K | — | `qwen3.5:9b-unrestricted-mtp` | `qwen2.5-coder:1.5b-base` |
 | 64 GB | `gemma4:26b-qat-mtp`, thinking, 192K | same model, thinking off | `gemma4:26b-unrestricted-qat-mtp` | `qwen2.5-coder:3b-base` |
-| 128 GB | `gemma4:26b-qat-mtp`, thinking, 256K | same model, thinking off | `gemma4:26b-unrestricted-qat-mtp` | `qwen2.5-coder:3b-base` |
+| 128 GB | `gemma4:26b-qat-mtp`, thinking, 256K | same model, thinking off | `qwen4:35b-unrestricted`, thinking, 384K | `qwen2.5-coder:3b-base` |
 
 Windows are totals including the output reserve (K = 1,024 tokens). The 0.15 role names (`ailocal-architecture`, `ailocal-implementation`, `ailocal-review`, and `ailocal-fast` on 16/32 GB) route to `ailocal-primary` in 0.16 and are removed in 0.17 ([018](decisions.md#018-the-chat-roles-are-primary-and-an-optional-fast)). What was measured for each model is in [maintenance.md](maintenance.md#model-audit).
 
@@ -204,7 +222,7 @@ To upgrade ailocal: `pipx install --force` the new release tag, then `ailocal st
 
 ## Removing ailocal
 
-`ailocal teardown` removes the containers and volumes, the three login agents and their published `OLLAMA_*` environment, `~/Library/Logs/ailocal`, intact owned patched runtimes, generated presets, Docker Desktop settings it changed (restored), and every client entry it can prove it wrote outside its roots: the two `~/.zshrc` lines, the Copilot instruction file, the `research` and `agent` MCP entries, the VS Code provider group and recommended settings still at their shipped value. `ailocal clients --remove` reverses the client entries alone. Teardown keeps `~/.config/ailocal`, the client root and `/Users/Shared/ollama/models`; delete those by hand. If you used `ailocal bind lan`, also delete `~/.local/state/ailocal/tls` and remove the ailocal CA from every machine that trusts it; a supplied certificate in `~/.config/ailocal/tls` is yours to delete.
+`ailocal teardown` removes the containers and volumes, the three login agents and their published `OLLAMA_*` environment, `~/Library/Logs/ailocal`, intact owned patched runtimes, generated presets, Docker Desktop settings it changed (restored), and every client entry it can prove it wrote outside its roots: the two `~/.zshrc` lines, the Copilot instruction file, the `research` and `agent` MCP entries, the VS Code provider group and recommended settings still at their shipped value. `ailocal clients --remove` reverses the client entries alone. After a new install, `ailocal clients` puts these entries back, with the OpenCode settings that the removal recorded; VS Code needs the API key [once more](#vs-code). Teardown keeps `~/.config/ailocal`, the client root and `/Users/Shared/ollama/models`; delete those by hand. If you used `ailocal bind lan`, also delete `~/.local/state/ailocal/tls` and remove the ailocal CA from every machine that trusts it; a supplied certificate in `~/.config/ailocal/tls` is yours to delete.
 
 ## Troubleshooting
 
@@ -214,7 +232,7 @@ Start with `ailocal check`: it names a fix for anything wrong and exits `0` heal
 
 - **LiteLLM never becomes ready.** The container is crash-looping on a bad generated config or an unimportable callback (`docker logs ailocal-litellm --tail=40` shows `ImportError`). Run `ailocal start`; if it persists, it is a defect.
 - **Generated or client configuration is stale.** A profile changed without regeneration, a generated file was hand-edited, or deployment did not follow generation; `ailocal check` reports drift. Run `ailocal start`, then `ailocal clients` (or `ailocal clients claude codex vscode`).
-- **Ollama is unavailable.** The daemon is down or on another address. `launchctl kickstart -k gui/$(id -u)/com.ailocal.ollama`; if Ollama listens elsewhere, export `OLLAMA_HOST`, the one variable every subsystem reads. A server that is running but answers nothing is frozen: with the cask, `ollama-watch` restarts it within about six minutes and writes the reason to `~/Library/Logs/ailocal/com.ailocal.ollama-watch.log`.
+- **Ollama is unavailable.** The daemon is down or on another address. `launchctl kickstart -k gui/$(id -u)/com.ailocal.ollama`; if Ollama listens elsewhere, export `OLLAMA_HOST`, the one variable every subsystem reads. A server that is running but answers nothing is frozen: with the cask, `ollama-watch` restarts it within about seven minutes and writes the reason to `~/Library/Logs/ailocal/com.ailocal.ollama-watch.log`.
 - **New model loads fail with `llama-server binary not found`.** The file launchd started from is gone (the app was replaced by the cask, or a cask upgrade has not yet been picked up by `ollama-watch`); resident models keep answering. `ailocal check` names both programs; `ailocal install` rewrites the agent for the `PATH` ollama and restarts it.
 - **A required model is missing.** The tier changed or a pull failed; `ailocal check` names it. Run `ailocal install`.
 - **Search returns nothing.** SearXNG is not running; `ailocal check` reports `searxng` (reachable), `searxng-query` (one keyless arXiv search) and `brave-key` (configuration only, no Brave query). Run `ailocal start`. No Brave key is a supported configuration.
@@ -243,4 +261,4 @@ Start with `ailocal check`: it names a fix for anything wrong and exits `0` heal
 - **`/workflows` does nothing.** Native Workflow is off by default; `AILOCAL_NATIVE_WORKFLOWS=1 claude-local`.
 - **An editable install raises `ModuleNotFoundError: ailocal`.** Either the `.pth` file is flagged `hidden` (`ls -lO .venv/lib/*/site-packages/*.pth`), which CPython skips: run with `PYTHONPATH=<repo>/src`; or `pyvenv.cfg` names an upgraded-away Python: recreate the venv.
 
-The 128 GB profile mirrors 64 GB policy and is only partly measured on 128 GB hardware; treat its numbers as provisional.
+The 128 GB profile uses the primary and fast models of the 64 GB profile and is only partly measured on 128 GB hardware; treat its numbers as provisional.
