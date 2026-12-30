@@ -104,7 +104,9 @@ def services() -> None:
             mapping if argv[1] == "port" else "/" + name if argv[-1] == "{{.Name}}" else "x"))
     servers: list[socket.socket] = []
     outcomes = {}
-    with tempfile.TemporaryDirectory() as state, patch.dict(os.environ, {"AILOCAL_STATE": state}):
+    # A certificate supplied on this Mac would otherwise name every address.
+    with tempfile.TemporaryDirectory() as state, \
+            patch.dict(os.environ, {"AILOCAL_STATE": state, "AILOCAL_CONFIG": f"{state}/config"}):
         tls.ensure("10.11.12.13")
         served = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         served.load_cert_chain(tls.server_cert(), tls.server_key())
