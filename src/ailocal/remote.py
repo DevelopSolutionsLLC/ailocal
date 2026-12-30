@@ -320,7 +320,7 @@ def discover_peer(origin: str, key: str) -> dict[str, dict[str, Any]]:
         if not isinstance(name, str) or name not in models:
             continue
         label = entry["model_info"].get("display_name")
-        if not isinstance(label, str) or not label.isprintable() or not 0 < len(label) <= 80:
+        if not policy.readable_name(label):
             # Releases before 0.20.0 serve only the backend's own name.
             upstream = entry.get("litellm_params")
             model = upstream.get("model") if isinstance(upstream, dict) else None

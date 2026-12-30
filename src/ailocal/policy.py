@@ -499,8 +499,9 @@ def _validate_guidance(data: dict) -> None:
             raise ProfileError(PROFILE_SCHEMA_INVALID, "invalid model_guidance fields")
         if guide.get("input_modalities", ["text"]) not in (["text"], ["text", "image"]):
             raise ProfileError(PROFILE_SCHEMA_INVALID, "model_guidance.input_modalities must be text or text/image")
-        if "name" in guide and (not isinstance(guide["name"], str) or not guide["name"].strip()):
-            raise ProfileError(PROFILE_SCHEMA_INVALID, "model_guidance.name must be text")
+        if "name" in guide and not readable_name(guide["name"]):
+            raise ProfileError(PROFILE_SCHEMA_INVALID,
+                               "model_guidance.name must be one line of at most 80 printable characters")
         for field in ("summary", "evidence"):
             if not isinstance(guide[field], str) or not guide[field].strip():
                 raise ProfileError(PROFILE_SCHEMA_INVALID, f"model_guidance.{field} must be text")
@@ -515,6 +516,11 @@ def _validate_guidance(data: dict) -> None:
 def model_name(section: dict, guide: dict) -> str:
     """Return the readable name of the model behind a role."""
     return guide.get("name") or str(section.get("active", ""))
+
+
+def readable_name(value: object) -> bool:
+    """Return whether a model's name fits one line of a client's list."""
+    return isinstance(value, str) and value.isprintable() and 0 < len(value.strip()) <= 80
 
 
 def capability_label(alias: str, name: str) -> str:
