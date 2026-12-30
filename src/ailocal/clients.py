@@ -454,6 +454,8 @@ def _provider_group(models_json: Path, dry: bool) -> None:
     if dry:
         print(f"  would write: {json.dumps(merged)}")
         return
+    if merged != existing:
+        backup(models_json)
     _write_json(models_json, merged, "\t")
     if merged[-1].get("apiKey"):
         info("native Custom Endpoint configured; API key reference preserved")

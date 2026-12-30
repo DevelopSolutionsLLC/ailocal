@@ -231,6 +231,8 @@ def _pull(tag: str, sha256: str, weights_suffice: bool = True) -> bool:
         blob.unlink()
         print("  The stored weights were damaged and are removed; run `ailocal install` again", flush=True)
         raise ValueError("stored weights differ from the reviewed pin")
+    if ended:
+        print("  Ollama's error above came after the weights, which are complete; the install continues", flush=True)
     return not ended
 
 

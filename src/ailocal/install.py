@@ -763,7 +763,7 @@ def prune_owned_runtimes() -> list[str]:
     from .ollama_patch import remove
     removed, preserved = remove()
     return ([f"✓ removed owned Ollama runtime {p}" for p in removed]
-            + [f"⚠ preserved modified or unrecognized runtime {p}" for p in preserved])
+            + [f"⚠ kept a modified or unrecognized runtime; delete it yourself if you do not use it: {p}" for p in preserved])
 
 
 def _clear_legacy_app_override() -> None:
