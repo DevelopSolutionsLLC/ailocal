@@ -73,6 +73,10 @@ The rule for every chat backend a profile selects.
 2. **MLX where the same Mac proves it.** An MLX build (`-mlx`, NVFP4, MXFP) replaces the GGUF when a same-model GGUF comparison on the same machine shows it at least as fast, and at least as accurate over all recorded accuracy runs together, including recall of every fact planted in a conversation grown past 200K tokens (or the role's window, if smaller), and that conversation ends without a runner crash. A shipped profile records it in the tag's `model_guidance` evidence as a `[REAL]` sentence containing `same-model GGUF comparison`.
 3. **GGUF otherwise.** Shipped profiles keep it for Qwen4 because one pull installs it, while the MLX build needs the 114 GB of original weights. The GGUF runner honours `OLLAMA_KV_CACHE_TYPE=q8_0`; the MLX runner ignores it. No shipped chat role declares the patched runtime.
 
+### GGUF in several files
+
+`ollama pull` refuses a repository whose GGUF is split. `source = {"repository", "revision", "files", "renderer", "parser"}` names the files of a pinned commit, the parts in order and the vision projector last; the installer fetches only these, checks each hash and imports them unchanged. It needs room for the files twice until the import ends.
+
 ### MLX from original weights
 
 `source = {"repository", "revision", "quantize", "renderer", "parser"}` in an operator's profile builds the MLX model on that Mac: the installer fetches the model files of the pinned commit, never code, checks each Git or LFS hash, runs `ollama create -q nvfp4` or `-q mxfp8`, confirms the renderer, the parser and a load, and deletes the originals. It refuses to download without room for the originals and the result, and a failed import keeps the originals for the next attempt and names their folder. The 114 GB of Qwen4 originals took 117 s to quantize to mxfp8 on the M3 Max. `tokenizer` names a subfolder that holds the tokenizer files the repository's top level lacks. Without `quantize`, renderer and parser, the snapshot is imported as it is. Prebuilt uncensored Qwen4 MLX repositories do not load in Ollama, which names the n-gram table differently.

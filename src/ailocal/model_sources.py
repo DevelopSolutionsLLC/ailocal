@@ -1,8 +1,9 @@
 """Provision reviewed model assets through Ollama's native import interfaces.
 
 GGUF recipes use Ollama's pull/create with a pinned weight hash; draft heads
-and projectors are pinned the same way. A snapshot of original weights is
-quantized by `ollama create`; no other recipe rewrites weights.
+and projectors are pinned the same way. A pinned snapshot is either GGUF files,
+imported as they are, or original weights that `ollama create` quantizes; no
+other recipe rewrites weights.
 """
 from __future__ import annotations
 
@@ -85,9 +86,16 @@ def fetch(source: dict, *, timeout: int = 4 * 3600) -> Path:
         raise ValueError("model source revision mismatch")
     top = {entry["rfilename"] for entry in metadata["siblings"]}
     folder = source.get("tokenizer", "") + "/"
+    chosen = source.get("files")
+    if chosen and not set(chosen) <= top:
+        raise ValueError("model source lacks a file that the profile names")
     wanted = []
     for entry in metadata["siblings"]:
         remote = name = entry["rfilename"]
+        if chosen:
+            if remote in chosen:
+                wanted.append((remote, Path(remote).name, entry))
+            continue
         # A publisher may keep the tokenizer Ollama reads in a subfolder.
         if folder != "/" and remote.startswith(folder) and remote[len(folder):] not in top:
             name = remote[len(folder):]
@@ -105,7 +113,7 @@ def fetch(source: dict, *, timeout: int = 4 * 3600) -> Path:
         raise OSError("not enough disk space for the import")
     weights = False
     for remote, name, entry in wanted:
-        weights |= name.endswith(".safetensors")
+        weights |= name.endswith((".safetensors", ".gguf"))
         path = root / name
         if _valid(path, entry):
             continue
@@ -128,8 +136,8 @@ def fetch(source: dict, *, timeout: int = 4 * 3600) -> Path:
             temporary.replace(path)
         finally:
             temporary.unlink(missing_ok=True)
-    if not weights or not (root / "config.json").is_file():
-        raise ValueError("model source lacks Safetensors weights or config")
+    if not weights or not chosen and not (root / "config.json").is_file():
+        raise ValueError("model source lacks weights or config")
     return root
 
 
@@ -326,10 +334,13 @@ def _report_kept(source: dict) -> None:
 def _import_snapshot(model: str, source: dict, root: Path) -> bool:
     """Import a checked snapshot and confirm that the daemon serves it."""
     text, convert = f'FROM "{root}"\n', []
+    if "files" in source:
+        text = "".join(f'FROM "{root / Path(name).name}"\n' for name in source["files"])
     if "quantize" in source:
-        text += ("TEMPLATE {{ .Prompt }}\n"
-                 f"RENDERER {source['renderer']}\nPARSER {source['parser']}\n")
+        text += "TEMPLATE {{ .Prompt }}\n"
         convert = ["-q", source["quantize"]]
+    if "renderer" in source:
+        text += f"RENDERER {source['renderer']}\nPARSER {source['parser']}\n"
     modelfile = root / "Modelfile"
     modelfile.write_text(text, encoding="utf-8")
     # The client writes the import itself, so it needs the daemon's store.
@@ -341,7 +352,7 @@ def _import_snapshot(model: str, source: dict, root: Path) -> bool:
     if _digest(model) is None:
         print("  Imported model is not visible to the serving daemon", flush=True)
         return False
-    if convert:
+    if "renderer" in source:
         _, raw = http_fetch(f"{policy.ollama_url().rstrip('/')}/api/show", payload={"model": model}, timeout=60)
         shown = json.loads(raw)
         if (shown.get("renderer"), shown.get("parser")) != (source["renderer"], source["parser"]):

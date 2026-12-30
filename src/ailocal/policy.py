@@ -595,15 +595,23 @@ def _validate_role(role: str, cfg: object) -> None:
             or not all(isinstance(token, str) and token for token in cfg["stop"])):
         raise ProfileError(PROFILE_SCHEMA_INVALID, f"{role}.stop must be a nonempty string list")
     if source is not None:
-        # Original weights need a quantization and Ollama's own chat format.
+        # Original weights need a quantization, and GGUF files their names;
+        # both need Ollama's own chat format.
         snapshot_keys = {"repository", "revision"}
         convert_keys = {"quantize", "renderer", "parser"}
+        file_keys = {"files", "renderer", "parser"}
+        files = source.get("files", []) if isinstance(source, dict) else []
         snapshot = (isinstance(source, dict)
                     and set(source) in (snapshot_keys, snapshot_keys | convert_keys,
-                                        snapshot_keys | convert_keys | {"tokenizer"})
+                                        snapshot_keys | convert_keys | {"tokenizer"},
+                                        snapshot_keys | file_keys)
                     and re.fullmatch(r"[\w.-]+/[\w.-]+", str(source.get("repository", "")))
                     and re.fullmatch(r"[0-9a-f]{40}", str(source.get("revision", "")))
                     and source.get("quantize", "nvfp4") in ("nvfp4", "mxfp8")
+                    and isinstance(files, list) and ("files" not in source or files)
+                    and all(isinstance(f, str) and re.fullmatch(r"(?:\w[\w.-]*/)*\w[\w.-]*\.gguf", f)
+                            for f in files)
+                    and len({f.rpartition("/")[2] for f in files}) == len(files)
                     and all(isinstance(source[k], str) and re.fullmatch(r"[\w-][\w.-]*", source[k])
                             for k in ("renderer", "parser", "tokenizer") if k in source))
         native_keys = {"model", "sha256", "renderer", "parser"}
