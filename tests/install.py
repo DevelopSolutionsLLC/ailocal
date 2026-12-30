@@ -111,7 +111,7 @@ def original_weights() -> dict[str, bool]:
 
 
 def split_weights() -> dict[str, bool]:
-    """Return how a pinned snapshot of GGUF files is checked and imported (#270)."""
+    """Return how pinned GGUF files are checked and imported (#270)."""
     parts = {"q4/m-1-of-2.gguf": b"one", "q4/m-2-of-2.gguf": b"two", "mmproj.gguf": b"eye"}
     listed = {**parts, "q8/m-1-of-2.gguf": b"other", "config.json": b"{}"}
     recipe = {"repository": "fixture/model", "revision": "a" * 40, "files": list(parts), "renderer": "qwen4", "parser": "qwen4"}
