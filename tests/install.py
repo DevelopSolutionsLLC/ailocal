@@ -68,6 +68,39 @@ def stopped_pulls() -> dict[str, bool]:
     return got
 
 
+def original_weights() -> dict[str, bool]:
+    """Return how original weights are fetched and quantized (#269)."""
+    files = {"model.safetensors": b"w", "config.json": b"{}", "run.py": b"code", "tok/tokenizer.json": b"t", "tok/config.json": b"other"}
+    blob = lambda data: hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest()  # noqa: E731
+    recipe = {"repository": "fixture/model", "revision": "a" * 40, "quantize": "nvfp4", "renderer": "qwen4", "parser": "qwen4", "tokenizer": "tok"}
+    listing = {"sha": "a" * 40, "siblings": [{"rfilename": n, "size": len(d), "blobId": blob(d)} for n, d in files.items()]}
+    got = {}
+    for label, served in (("reviewed originals", files), ("changed originals", {**files, "model.safetensors": b"x"})):
+        made = {}
+
+        def run(command, _made=made, **k):
+            if "create" in command:
+                root = Path(command[-1]).parent
+                _made.update(command=command, store=k["env"]["OLLAMA_MODELS"], files={f.name: f.read_text() for f in root.iterdir()})
+            return NS(returncode=0)
+
+        def answer(request, _served=served, **k):
+            url = getattr(request, "full_url", request)
+            return io.BytesIO(json.dumps(listing).encode() if "/api/" in url else _served[url.split("a" * 40 + "/")[1]])
+        with tempfile.TemporaryDirectory() as box, po(M.policy, "state_root", return_value=Path(box)), \
+                po(M.policy, "ollama_model_store", return_value=Path("/store")), po(M.policy, "ollama_binary", return_value="ollama"), \
+                po(M, "verify_load", return_value=True), po(M, "_digest", return_value="sha256:n"), \
+                po(M.subprocess, "run", side_effect=run), po(M.urllib.request, "urlopen", side_effect=answer), quiet():
+            got[label] = M.install("fixture:s", recipe) and M.current("fixture:s", recipe)
+        if made:
+            got["only model files and the named tokenizer are used"] = (
+                set(made["files"]) == {"model.safetensors", "config.json", "tokenizer.json", "Modelfile"} and made["files"]["config.json"] == "{}")
+            got["only the pinned quantization and chat format are used"] = (
+                made["command"][1:5] == ["create", "fixture:s", "-q", "nvfp4"] and made["store"] == "/store"
+                and "RENDERER qwen4\nPARSER qwen4\n" in made["files"]["Modelfile"])
+    return got
+
+
 def native_gguf():
     S.section("native GGUF aliases bind the reviewed pins (#87)")
     pin = {c: hashlib.sha256(c.encode()).hexdigest() for c in "dfeca"}
@@ -119,11 +152,11 @@ def native_gguf():
                 not any(b"draft_files" in call.args[0].data for call in asked.call_args_list)
     want = {label: label.startswith("reviewed") for label in got}
     loads = checked_models()
-    stopped = stopped_pulls()
+    stopped = {**stopped_pulls(), **original_weights()}
     check(got == want and loads == {"busy reported": (0, ["idle:1b"]), "server silent": (0, ["busy:1b", "idle:1b"])}
           and stopped == {label: label.startswith(("reviewed", "only", "nothing")) for label in stopped},
           "only an alias whose weights, head and projector match the reviewed digests installs, also when the pull ends "
-          "after them (#261); install loads each installed model to check it, except one that Ollama holds in memory (#260)",
+          "after them (#261); original weights are checked and quantized as pinned (#269); install loads each installed model to check it, except one that Ollama holds in memory (#260)",
           repr(({k: v for k, v in got.items() if v != want[k]}, stopped, loads)))
 
 

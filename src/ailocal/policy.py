@@ -595,9 +595,17 @@ def _validate_role(role: str, cfg: object) -> None:
             or not all(isinstance(token, str) and token for token in cfg["stop"])):
         raise ProfileError(PROFILE_SCHEMA_INVALID, f"{role}.stop must be a nonempty string list")
     if source is not None:
-        snapshot = (isinstance(source, dict) and set(source) == {"repository", "revision"}
+        # Original weights need a quantization and Ollama's own chat format.
+        snapshot_keys = {"repository", "revision"}
+        convert_keys = {"quantize", "renderer", "parser"}
+        snapshot = (isinstance(source, dict)
+                    and set(source) in (snapshot_keys, snapshot_keys | convert_keys,
+                                        snapshot_keys | convert_keys | {"tokenizer"})
                     and re.fullmatch(r"[\w.-]+/[\w.-]+", str(source.get("repository", "")))
-                    and re.fullmatch(r"[0-9a-f]{40}", str(source.get("revision", ""))))
+                    and re.fullmatch(r"[0-9a-f]{40}", str(source.get("revision", "")))
+                    and source.get("quantize", "nvfp4") in ("nvfp4", "mxfp8")
+                    and all(re.fullmatch(r"[\w-][\w.-]*", str(source[k]))
+                            for k in ("renderer", "parser", "tokenizer") if k in source))
         native_keys = {"model", "sha256", "renderer", "parser"}
         draft_keys = {"draft_model", "draft_sha256"}
         projector_keys = {"projector_model", "projector_sha256"}

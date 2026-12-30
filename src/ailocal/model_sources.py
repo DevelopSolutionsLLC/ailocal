@@ -1,7 +1,8 @@
 """Provision reviewed model assets through Ollama's native import interfaces.
 
 GGUF recipes use Ollama's pull/create with a pinned weight hash; draft heads
-and projectors are pinned the same way. No model weights are rewritten.
+and projectors are pinned the same way. A snapshot of original weights is
+quantized by `ollama create`; no other recipe rewrites weights.
 """
 from __future__ import annotations
 
@@ -64,7 +65,7 @@ def _valid(path: Path, entry: dict) -> bool:
     return digest.hexdigest() == (lfs["sha256"] if lfs else entry["blobId"])
 
 
-def fetch(source: dict, *, timeout: int = 900) -> Path:
+def fetch(source: dict, *, timeout: int = 4 * 3600) -> Path:
     """Cache a commit-pinned snapshot with size and Git/LFS digest checks."""
     repo, revision = source["repository"], source["revision"]
     root = policy.state_root() / "model-sources" / revision
@@ -83,8 +84,13 @@ def fetch(source: dict, *, timeout: int = 900) -> Path:
     if metadata["sha"] != revision:
         raise ValueError("model source revision mismatch")
     weights = False
+    top = {entry["rfilename"] for entry in metadata["siblings"]}
+    folder = source.get("tokenizer", "") + "/"
     for entry in metadata["siblings"]:
-        name = entry["rfilename"]
+        remote = name = entry["rfilename"]
+        # A publisher may keep the tokenizer Ollama reads in a subfolder.
+        if folder != "/" and remote.startswith(folder) and remote[len(folder):] not in top:
+            name = remote[len(folder):]
         if Path(name).name != name or not (
                 name.endswith((".json", ".safetensors", ".jinja", ".txt")) or name == "LICENSE"):
             continue
@@ -97,7 +103,7 @@ def fetch(source: dict, *, timeout: int = 900) -> Path:
         written, reported = 0, time.monotonic()
         try:
             with urllib.request.urlopen(
-                    f"https://huggingface.co/{repo}/resolve/{revision}/{name}",
+                    f"https://huggingface.co/{repo}/resolve/{revision}/{remote}",
                     timeout=remaining()) as response, temporary.open("wb") as stream:
                 while chunk := response.read(4 * 1024 * 1024):
                     remaining()
@@ -306,11 +312,17 @@ def install(model: str, source: dict) -> bool:
             return True
         root = fetch(source)
         modelfile = root / "Modelfile"
-        modelfile.write_text(f'FROM "{root}"\n', encoding="utf-8")
+        text, convert = f'FROM "{root}"\n', []
+        if "quantize" in source:
+            text += ("TEMPLATE {{ .Prompt }}\n"
+                     f"RENDERER {source['renderer']}\nPARSER {source['parser']}\n")
+            convert = ["-q", source["quantize"]]
+        modelfile.write_text(text, encoding="utf-8")
         binary = policy.ollama_binary()
-        if subprocess.run([binary, "create", model, "-f", str(modelfile)],
+        # The client writes the import itself, so it needs the daemon's store.
+        if subprocess.run([binary, "create", model, *convert, "-f", str(modelfile)],
                           env=dict(os.environ, OLLAMA_MODELS=str(policy.ollama_model_store())),
-                          timeout=180).returncode:
+                          timeout=1800).returncode:
             return False
         if subprocess.run([binary, "show", model], capture_output=True,
                           timeout=15).returncode:

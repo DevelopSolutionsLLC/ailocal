@@ -2,7 +2,11 @@
 
 Release policy and the meaning of each bump: [docs/maintenance.md](docs/maintenance.md#releasing).
 
-## v0.20.1 (unreleased, patch) — client settings for Qwen4
+## v0.21.0 (unreleased, minor) — MLX models built from original weights
+
+### Added
+
+- A profile can build an MLX model on the Mac from pinned original weights: `source` takes `repository`, `revision`, `quantize`, `renderer` and `parser` (#269). On a 64 GB M3 Max, Qwen4 35B built this way writes 80 tokens/s against 53 for the GGUF and returns to an unloaded conversation in 4 s against 53 s. Shipped profiles still select the GGUF, which needs no 114 GB download.
 
 ### Fixed
 
