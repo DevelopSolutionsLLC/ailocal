@@ -127,15 +127,15 @@ try:
     cleared = load_module("repeat_notice", f"{HOOKS}/repeat_notice.py").CLEARED
 
     def results(*steps, model="qwen4:35b-calibrated", said=(), split=False):
-        """Send steps, each (call, result) pairs or a user text, to Ollama.
+        """Send steps: (call, result) pairs, a user text or a message.
 
         `said` maps a step to the text beside its calls; `split` sends one
         assistant message per call; a result of None is never sent.
         """
         messages = [{"role": "user", "content": "go"}]
         for n, step in enumerate(steps):
-            if isinstance(step, str):
-                messages.append({"role": "user", "content": step})
+            if isinstance(step, (str, dict)):
+                messages.append(step if isinstance(step, dict) else {"role": "user", "content": step})
                 continue
             calls = [{"id": f"call_{n}_{i}", "type": "function", "function": {"name": "run", "arguments": json.dumps({"c": call})}}
                      for i, (call, _) in enumerate(step)]
@@ -161,6 +161,8 @@ try:
            "interrupted call": counts([("test", None)], "again", test, test)}
     looped, after = results(test, test, test), results(test, test, test, edit, test)
     split = results(same, same, same, split=True)
+    remark = {"role": "assistant", "content": "Let me look again."}
+    remarks = [m["content"] for m in results(test, remark, test, remark, test) if m["role"] == "assistant"]
     called = [c["id"] for m in split for c in m.get("tool_calls") or []]
     answered = [m["tool_call_id"] for m in split if m["role"] == "tool" and m.get("tool_name") == "run"]
     check(got == {"repeat": [0, 3], "cycle of two": [0, 0, 0, 2], "edit between": [0, 0, 0], "result changed": [0, 0],
@@ -168,10 +170,11 @@ try:
                   "other backend": [0, 0], "new text": [0, 2, 3], "said before": [0, 3], "cleared by the client": [0, 0, 0],
                   "interrupted call": [0, 2]}
           and len(looped) == 5 and looped[:3] == results(test) and after[:5] == looped and len(after) == 9
-          and called == answered == ["call_0_0", "call_0_1", "call_2_0", "call_2_1"],
+          and called == answered == ["call_0_0", "call_0_1", "call_2_0", "call_2_1"]
+          and remarks == ["", remark["content"], remark["content"], ""],
           "a Qwen4 backend gets equal tool steps as the first and the last run, marked with the count, and loses no text "
           "or result; new work, a changed result or a user message resets it; a later turn sends the same bytes first (#272)",
-          f"{got} {after} {called} {answered}")
+          f"{got} {after} {called} {answered} {remarks}")
 finally:
     server.shutdown()
     server.server_close()
