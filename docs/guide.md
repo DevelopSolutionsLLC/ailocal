@@ -22,7 +22,7 @@ The launchers pass your environment on to the client and its tools, without `ANT
 
 The gateway key is kept out of the environment of the tools a client runs. It is not isolated from other programs running as you, which can read the connection record or OpenCode's temporary store. OpenCode's store is deleted when it exits, and when the launcher receives a hang-up or termination signal; after a forced kill (`SIGKILL`) or a crash, delete `ailocal-opencode-*` from `$TMPDIR` yourself. Tools started by OpenCode see temporary XDG directories, so a `gh` sign-in or `~/.config/git` settings are not visible to them.
 
-Startup `AGENTS.md` files are passed explicitly because project configuration discovery is disabled; nested files found later are not read. Do not configure credentials in custom media-download headers with 2.6.1: 2.6.0 changed how they cross origins.
+Startup `AGENTS.md` files are passed explicitly because project configuration discovery is disabled; nested files found later are not read. Do not configure credentials in custom media-download headers: OpenCode 2.6.0 changed how they cross origins.
 
 The existing VS Code provider remains a full-install integration. Client-only setup does not configure or replace VS Code's separately stored credentials. Client-only mode does not advertise the local research or delegation MCP servers and does not publish a Cadence integration contract. Cadence remains optional; its managed client instructions are therefore not automatically installed into these new remote roots.
 
@@ -57,7 +57,7 @@ On a Mac without OpenCode settings, ailocal also sets these defaults, which are 
 | `plugins` | hides OpenCode's own list of Ollama models. It offers the same models with Ollama's default window: 32,768 tokens instead of 163,840 on a 32 GB Mac (2026-12-24) |
 | `update` | turns off OpenCode's update notice; a new ailocal release brings the next tested version |
 
-**Online models** appear in `/models` after you sign in to a provider with `/connect`; `"policies": []` adds OpenCode's free ones. ailocal keeps that empty list through every start, removal and new install. A session on an online model sends your prompts and the files it reads to that service, and the model name under the prompt is the only sign. OpenCode 2.6.1 gives no error when it cannot resolve the default model. It then takes the model of the last session, or else the newest one, and ailocal dates its primary so that this is the local one. A session can therefore start online when the last one was online, or when the `ailocal` provider is missing from the settings, and a model you pick stays picked for new sessions in that folder. To allow only local models, replace `policies` with:
+**Online models** appear in `/models` after you sign in to a provider with `/connect`; `"policies": []` adds OpenCode's free ones. ailocal keeps that empty list through every start, removal and new install. A session on an online model sends your prompts and the files it reads to that service, and the model name under the prompt is the only sign. OpenCode 2.6.7 gives no error when it cannot resolve the default model. It then takes the model of the last session, or else the newest one, and ailocal dates its primary so that this is the local one. A session can therefore start online when the last one was online, or when the `ailocal` provider is missing from the settings, and a model you pick stays picked for new sessions in that folder. To allow only local models, replace `policies` with:
 
 ```json
 "policies": [
@@ -76,7 +76,7 @@ The same line works on every Mac: each skips the gateway whose host name begins 
 
 **Existing settings** are changed only by `ailocal clients opencode`, after a backup, and gain only the provider. If your default model there is `ollama/…`, change it to `ailocal/ailocal-primary` for the profile's limits, and consider the `policies` entry above.
 
-**Shell commands** run without asking: OpenCode 2.6.1 allows every tool by default and asks only before reading `.env` files. A model that follows an instruction hidden in a file or web page therefore executes it. To approve each command, add this to the settings; it applies to every model, because a rule cannot name one:
+**Shell commands** run without asking: OpenCode 2.6.7 allows every tool by default and asks only before reading `.env` files. A model that follows an instruction hidden in a file or web page therefore executes it. To approve each command, add this to the settings; it applies to every model, because a rule cannot name one:
 
 ```json
 "permissions": [
