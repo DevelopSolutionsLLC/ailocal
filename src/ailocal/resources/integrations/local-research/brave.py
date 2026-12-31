@@ -19,6 +19,9 @@ from urllib.parse import urlencode
 from transport import ResearchError, request
 
 ENDPOINT = 'https://api.search.brave.com/res/v1/web/search'
+IMAGES = 'https://api.search.brave.com/res/v1/images/search'
+# Brave returns at most 200 pictures for one request and has no second page.
+MOST_IMAGES = 200
 # Brave documents a monthly window of 2592000 s; this key reported 2678400 s.
 LONGEST_WINDOW = 31 * 86400
 # A reservation older than this was lost with its process; it stays counted.
@@ -239,10 +242,12 @@ def summary(report: dict, used: int, refusal: str | None) -> str:
 
 
 class Brave:
-    def __init__(self, key: str, ledger: Ledger, endpoint: str = ENDPOINT, session_cap: int = 30) -> None:
+    def __init__(self, key: str, ledger: Ledger, endpoint: str = ENDPOINT, session_cap: int = 30,
+                 images_endpoint: str = IMAGES) -> None:
         self.key = key
         self.ledger = ledger
         self.endpoint = endpoint
+        self.images_endpoint = images_endpoint
         self.session_cap = session_cap
         self.session_used = 0
 
@@ -252,10 +257,40 @@ class Brave:
 
     async def search(self, query: str, result_filter: str = 'web',
                      freshness: str | None = None) -> list[dict]:
-        """Make one reserved, metered request; refusals raise ResearchError.
+        """Return web results from one metered request.
 
         `freshness` is Brave's page-age filter, e.g. 2026-12-08to2026-12-19.
         """
+        data = await self._metered(self.endpoint, {
+            'q': query, 'count': 10, 'result_filter': result_filter, 'text_decorations': 0,
+            **({'freshness': freshness} if freshness else {})})
+        results = []
+        for kind in ('discussions', 'web'):
+            for item in ((data.get(kind) or {}).get('results') or []):
+                if isinstance(item, dict):
+                    forum = (item.get('data') or {}).get('forum_name') if kind == 'discussions' else None
+                    results.append({'url': item.get('url', ''), 'title': item.get('title', ''),
+                                    'content': item.get('description', ''), 'kind': kind, 'forum': forum,
+                                    'publishedDate': item.get('page_age')})
+        return results
+
+    async def images(self, query: str, count: int = 50) -> list[dict]:
+        """Return where pictures are from one metered request, not their bytes.
+
+        Brave's own thumbnail is left out: its terms allow no lasting copy.
+        """
+        data = await self._metered(self.images_endpoint, {'q': query, 'count': max(1, min(count, MOST_IMAGES))})
+        results = []
+        for item in data.get('results') or []:
+            found = item.get('properties') if isinstance(item, dict) else None
+            if isinstance(found, dict):
+                size = [found.get(side) if isinstance(found.get(side), int) else None for side in ('width', 'height')]
+                results.append({'title': item.get('title', ''), 'page': item.get('url', ''),
+                                'picture': found.get('url', ''), 'width': size[0], 'height': size[1]})
+        return results
+
+    async def _metered(self, endpoint: str, parameters: Mapping[str, Any]) -> dict:
+        """Make one reserved, metered request; refusals raise ResearchError."""
         if not self.key:
             raise ResearchError('BRAVE_NOT_CONFIGURED')
         if self.session_used >= self.session_cap:
@@ -268,10 +303,8 @@ class Brave:
         if grant.refusal:
             raise ResearchError(grant.refusal)
         self.session_used += 1
-        args = urlencode({'q': query, 'count': 10, 'result_filter': result_filter, 'text_decorations': 0,
-                          **({'freshness': freshness} if freshness else {})})
         try:
-            status, headers, body = await request(self.endpoint + '?' + args, timeout=REQUEST_TIMEOUT,
+            status, headers, body = await request(endpoint + '?' + urlencode(parameters), timeout=REQUEST_TIMEOUT,
                                                   headers={'X-Subscription-Token': self.key,
                                                            'Accept': 'application/json'})
         except ResearchError as error:
@@ -291,12 +324,4 @@ class Brave:
             raise ResearchError(f'BRAVE_HTTP_{status}' + (f'_{code}' if code in known else ''))
         if not isinstance(data, dict):
             raise ResearchError('BRAVE_INVALID_JSON')
-        results = []
-        for kind in ('discussions', 'web'):
-            for item in ((data.get(kind) or {}).get('results') or []):
-                if isinstance(item, dict):
-                    forum = (item.get('data') or {}).get('forum_name') if kind == 'discussions' else None
-                    results.append({'url': item.get('url', ''), 'title': item.get('title', ''),
-                                    'content': item.get('description', ''), 'kind': kind, 'forum': forum,
-                                    'publishedDate': item.get('page_age')})
-        return results
+        return data

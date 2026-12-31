@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
-from research import (ANSWER_DESCRIPTION, SEARCH_DESCRIPTION, Config, Research)
+from research import (ANSWER_DESCRIPTION, IMAGES_DESCRIPTION, SEARCH_DESCRIPTION, Config, Research)
 from transport import ResearchError
 
 log = logging.getLogger('local-research')
@@ -99,6 +99,13 @@ def build_mcp(config: Config) -> Any:
                      use_brave: bool | None = None, since: str | None = None) -> dict[str, Any]:
         return await invoke(research.search, query, sites, preset, use_brave, since)
 
+    if config.enable_images:
+        # Opt-in: each call spends a Brave request, so no session gets it.
+        @app.tool(name='image_search', description=IMAGES_DESCRIPTION,
+                  annotations=ToolAnnotations(read_only_hint=True, destructive_hint=False, open_world_hint=True))
+        async def image_search(query: str, count: int | None = None) -> dict[str, Any]:
+            return await invoke(research.image_search, query, count)
+
     if config.enable_answer:
         @app.tool(name='answer', description=ANSWER_DESCRIPTION,
                   annotations=ToolAnnotations(read_only_hint=True, destructive_hint=False, open_world_hint=True))
@@ -114,13 +121,14 @@ def main() -> None:
         model=os.environ['LOCAL_RESEARCH_MODEL'], key=os.environ.get('LOCAL_RESEARCH_API_KEY', ''),
         state=Path(os.environ['LOCAL_RESEARCH_STATE']),
         enable_answer=os.environ.get('LOCAL_RESEARCH_ENABLE_ANSWER') == '1',
+        enable_images=os.environ.get('LOCAL_RESEARCH_ENABLE_IMAGES') == '1',
         input_chars=int(os.environ.get('LOCAL_RESEARCH_INPUT_CHARS', '24000')),
         output_tokens=int(os.environ.get('LOCAL_RESEARCH_OUTPUT_TOKENS', '800')),
         brave_key=os.environ.pop('LOCAL_RESEARCH_BRAVE_KEY', ''),
         brave_budget=int(os.environ.get('LOCAL_RESEARCH_BRAVE_BUDGET', '1000')),
         brave_session_cap=int(os.environ.get('LOCAL_RESEARCH_BRAVE_SESSION_CAP', '30')))
     configure_logging(config.state)
-    log.info('local-research starting (answer=%s)', config.enable_answer)
+    log.info('local-research starting (answer=%s, images=%s)', config.enable_answer, config.enable_images)
     try:
         # Only `answer` calls the model; search must start without the proxy.
         wait_for_backends([('search', config.search_url)]
