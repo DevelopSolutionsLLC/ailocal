@@ -18,7 +18,7 @@ import brave as B
 import research as R
 import server as RS
 import transport as T
-from ailocal import clients as C, mcp as launcher
+from ailocal import clients as C, mcp as launcher, policy
 from harness import unittest_main
 
 # [REAL] shape of this account's Brave headers, 2026-10-19: no monthly cap.
@@ -130,15 +130,41 @@ class Search(unittest.IsolatedAsyncioTestCase):
         self.server.close()
         await self.server.wait_closed()
 
-    async def test_only_answer_needs_the_model_and_it_refuses_a_source_it_was_not_given(self):
+    async def test_only_answer_needs_the_model_images_need_their_flag_and_answer_refuses_a_source_it_was_not_given(self):
         env = {'LOCAL_RESEARCH_SEARCH_URL': 'http://127.0.0.1:1', 'LOCAL_RESEARCH_MODEL_URL': 'http://127.0.0.1:2',
                'LOCAL_RESEARCH_MODEL': 'm', 'LOCAL_RESEARCH_STATE': '/nonexistent'}
-        for answer, needed in (('0', ['search']), ('1', ['search', 'model'])):
-            with patch.dict(RS.os.environ, env | {'LOCAL_RESEARCH_ENABLE_ANSWER': answer}), \
-                    patch.object(RS, 'configure_logging'), patch.object(RS, 'build_mcp'), \
+        for answer, images, needed in (('0', None, ['search']), ('1', '0', ['search', 'model']), ('0', '1', ['search'])):
+            with patch.dict(RS.os.environ, env | {'LOCAL_RESEARCH_ENABLE_ANSWER': answer}
+                            | ({'LOCAL_RESEARCH_ENABLE_IMAGES': images} if images else {})), \
+                    patch.object(RS, 'configure_logging'), patch.object(RS, 'build_mcp') as built, \
                     patch.object(RS, 'wait_for_backends') as wait:
                 RS.main()
             self.assertEqual([name for name, _ in wait.call_args.args[0]], needed)
+            # #276: only a launch that asks for image search gets it.
+            self.assertEqual(built.call_args.args[0].enable_images, images == '1')
+        for argv, asked in ((['research'], (False, False)), (['research', '--enable-images'], (False, True)),
+                            (['research', '--enable-images', '--enable-answer'], (True, True))):
+            with patch.object(launcher, 'launch_environment', return_value={}) as made, \
+                    patch.object(launcher, '_exec_server', return_value=0) as started:
+                self.assertEqual(launcher.main(argv), 0)
+            self.assertEqual((made.call_args.args, started.call_args.args), (asked, ('local-research', {})))
+        with patch.object(launcher, '_exec_server') as started, contextlib.redirect_stderr(io.StringIO()) as said:
+            self.assertEqual(launcher.main(['research', '--enable-pictures']), 2)
+        self.assertEqual((started.called, '--enable-images' in said.getvalue()), (False, True))
+        with self.assertRaisesRegex(T.ResearchError, '^IMAGES_DISABLED: launch with --enable-images'):
+            await self.r.image_search('plum sports bra')
+        # The real server lists the tool only on the flag.
+        python = policy.state_root() / 'local-research/.venv/bin/python'
+        self.assertTrue(python.is_file(), f'{python} missing; run: ailocal clients claude codex')
+        listing = ('import asyncio, json, sys; from pathlib import Path; sys.path.insert(0, sys.argv[1]); '
+                   'from research import Config; from server import build_mcp; '
+                   'names = lambda on: [tool.name for tool in asyncio.run(build_mcp(Config('
+                   '"", "", "", "", Path(sys.argv[2]) / str(on), enable_images=on)).list_tools())]; '
+                   'print(json.dumps([names(False), names(True)]))')
+        listed = await asyncio.to_thread(subprocess.run, [str(python), '-B', '-c', listing, str(SRC), self.tmp],
+                                         capture_output=True, text=True, timeout=60)
+        self.assertEqual((listed.returncode, listed.stdout.strip()),
+                         (0, json.dumps([['search'], ['search', 'image_search']])), listed.stderr[-400:])
         page = AsyncMock(return_value={'text': 'Evidence. ' * 20, 'evidence': 'page_text', 'fetch_status': 'read'})
         with patch.object(self.r, 'page', page):
             self.assertIn('[S1]', (await self.r.answer('What is documented?', DOCS))['answer'])
@@ -302,7 +328,7 @@ class Search(unittest.IsolatedAsyncioTestCase):
 
 
 class BraveLedger(unittest.TestCase):
-    def test_spend_never_exceeds_the_budget_and_a_search_waits_for_the_request_learning_the_period(self):
+    def test_spend_never_exceeds_the_budget_a_search_waits_for_the_period_and_an_image_search_is_one_counted_request(self):
         path = Path(self.enterContext(tempfile.TemporaryDirectory())) / 'ledger.sqlite3'
         first = B.Ledger(path, 1000).reserve(1000)
         B.Ledger(path, 1000).settle(first, 200, HEADERS, now=1000)
@@ -342,6 +368,94 @@ class BraveLedger(unittest.TestCase):
             with self.assertRaisesRegex(T.ResearchError, 'BRAVE_SESSION_CAP'):
                 asyncio.run(capped.brave.search('query'))
             capped.cache.db and capped.cache.db.close()
+        # #276: an image search is one request in the same ledger.
+        shop, cdn, thumbnail = 'https://shop.example.org/p/', 'https://cdn.example.org/', {'src': 'https://imgs.search.brave.com/t'}
+        answer = json.dumps({'type': 'images', 'results': [
+            {'title': 'A <b>plum</b> bra', 'url': shop + '1', 'source': 'shop.example.org', 'thumbnail': thumbnail,
+             'properties': {'url': cdn + '1.jpg', 'placeholder': 'https://imgs.search.brave.com/p', 'width': 1200, 'height': 1600}},
+            {'title': 'no size', 'url': shop + '2', 'thumbnail': thumbnail, 'properties': {'url': cdn + '2.jpg'}},
+            {'title': 'a key in the address', 'url': shop + '3', 'properties': {'url': cdn + '3.jpg?token=x'}},
+            {'title': 'no picture', 'url': shop + '4'}, 'not a result',
+            {'title': 'a long address', 'url': shop + '5', 'properties': {'url': cdn + 'x' * 2048 + '.jpg'}},
+            {'title': 'no pixels', 'url': shop + '6', 'properties': {'url': cdn + '6.jpg', 'width': True, 'height': 10 ** 30}},
+            {'title': 'nor these', 'url': shop + '7', 'properties': {'url': cdn + '7.jpg', 'width': 0, 'height': '800'}}]}).encode()
+
+        def research(state='images', **given):
+            made = R.Research(R.Config('', '', '', '', path.parent / state, **{'brave_key': BRAVE_KEY, 'enable_images': True} | given))
+            self.addCleanup(lambda: made.cache.db and made.cache.db.close())
+            return made
+        with patch.object(B, 'request', AsyncMock(return_value=(200, HEADERS, answer))) as sent:
+            images = research()
+            found = asyncio.run(images.image_search(' plum sports bra ', 3))
+            # A result needs both addresses, clean and at most 2,048 characters;
+            # a side is an integer from 1 to 100,000; no thumbnail is passed on.
+            self.assertEqual(found['results'], [
+                {'title': 'A plum bra', 'page': shop + '1', 'picture': cdn + '1.jpg', 'width': 1200, 'height': 1600},
+                {'title': 'no size', 'page': shop + '2', 'picture': cdn + '2.jpg', 'width': None, 'height': None},
+                {'title': 'no pixels', 'page': shop + '6', 'picture': cdn + '6.jpg', 'width': None, 'height': None},
+                {'title': 'nor these', 'page': shop + '7', 'picture': cdn + '7.jpg', 'width': None, 'height': None}])
+            self.assertTrue(all(text not in json.dumps(found) for text in ('imgs.search.brave.com', BRAVE_KEY)))
+            # The cache holds what was passed on and nothing that was dropped.
+            stored = path.parent / 'images' / 'cache.sqlite3'
+            self.assertEqual([text in stored.read_bytes() for text in (b'cdn.example.org/1.jpg', b'token=x', b'xxxx', b'imgs.search')],
+                             [True, False, False, False])
+            # An expired entry leaves the file when it is read.
+            images.cache.put('old', 'expired-entry', -1)
+            self.assertEqual((b'expired-entry' in stored.read_bytes(), images.cache.get('old'),
+                              b'expired-entry' in stored.read_bytes()), (True, None, False))
+            # Results past the size of one answer are left out, and it says so.
+            with patch.object(R, 'IMAGES_ANSWER', 150):
+                cut = asyncio.run(research('cut').image_search('plum sports bra', 3))
+            self.assertEqual((cut['results'], cut['warnings']),
+                             (found['results'][:1], ['RESULTS_LEFT_OUT: 3 more results did not fit one answer']))
+            self.assertEqual((sent.call_args.args[0], sent.call_args.kwargs['headers']['X-Subscription-Token']),
+                             (B.IMAGES + '?q=plum+sports+bra&count=3', BRAVE_KEY))
+            self.assertEqual((found['brave']['used'], found['brave']['counted_this_period'], found['brave']['budget_remaining']), (1, 1, 999))
+            self.assertRegex(found['brave']['summary'], r'^Brave: 1 used this call; 999 of 1000 left')
+            # The same words again cost nothing; a third time is a loop.
+            again = asyncio.run(images.image_search('Plum  sports  bra', 3))
+            other = asyncio.run(research().image_search('plum sports bra', 3))
+            self.assertEqual((again['results'], other['results'], again['brave']['cache_hits'], sent.await_count),
+                             (found['results'], found['results'], 1, 2))
+            self.assertIn('REPEATED_CALL', again['warnings'][0])
+            with self.assertRaisesRegex(T.ResearchError, '^REPEATED_CALL'):
+                asyncio.run(images.image_search('plum sports bra', 3))
+            # A refusal spends nothing and says why, never with the key.
+            for wrong, code in (('', 'INVALID_QUERY'), ('x' * 401, 'INVALID_QUERY'), (7, 'INVALID_QUERY'),
+                                ('!images plum', 'QUERY_ROUTING_REFUSED'), ('plum site:shop.example.org', 'QUERY_ROUTING_REFUSED')):
+                with self.subTest(wrong), self.assertRaisesRegex(T.ResearchError, '^' + code):
+                    asyncio.run(images.image_search(wrong))
+            for count in (0, 201, True, '5', 2.0):
+                with self.subTest(count), self.assertRaisesRegex(T.ResearchError, '^INVALID_COUNT: provide 1 to 200'):
+                    asyncio.run(images.image_search('plum sports bra', count))
+            unsent = r': no pictures were returned; no request is counted\. Brave: not used this call \('
+            with self.assertRaisesRegex(T.ResearchError, '^BRAVE_BUDGET_EXHAUSTED' + unsent + r'BRAVE_BUDGET_EXHAUSTED\); 0 of 1 left'):
+                asyncio.run(research(brave_budget=1).image_search('teal shorts'))
+            with self.assertRaisesRegex(T.ResearchError, '^BRAVE_SESSION_CAP' + unsent):
+                asyncio.run(research(brave_session_cap=0).image_search('teal shorts'))
+            with self.assertRaisesRegex(T.ResearchError, r'^BRAVE_NOT_CONFIGURED: image search needs a Brave key: .*/register.*BRAVE_API') as error:
+                asyncio.run(research('keyless', brave_key='').image_search('teal shorts'))
+            self.assertEqual((sent.await_count, BRAVE_KEY in str(error.exception)), (2, False))
+
+        # A request that Brave may have billed stays counted and the error says
+        # so: a lost answer, one that is no list of results, a deadline. A
+        # request that Brave refused (503) is not billed.
+        async def slow(*args, **given):
+            await asyncio.sleep(5)
+        for state, reply, code, counted in (
+                ('lost', {'side_effect': T.ResearchError('NETWORK_ERROR: no answer')}, 'BRAVE_NETWORK_ERROR', 1),
+                ('no-list', {'return_value': (200, HEADERS, b'{"results": 5}')}, 'BRAVE_INVALID_JSON', 1),
+                ('no-object', {'return_value': (200, HEADERS, b'[]')}, 'BRAVE_INVALID_JSON', 1),
+                ('slow', {'side_effect': slow}, 'DEADLINE_EXCEEDED', 1),
+                ('refused', {'return_value': (503, HEADERS, b'{}')}, 'BRAVE_HTTP_503', 0)):
+            said = (rf'^{code}: no pictures were returned; the request was sent and is counted\. '
+                    rf'Brave: 1 used this call \({code}\); 999 of 1000 left' if counted else
+                    rf'^{code}' + unsent + rf'{code}\); 1000 of 1000 left')
+            with self.subTest(state), patch.object(B, 'request', AsyncMock(**reply)), \
+                    self.assertRaisesRegex(T.ResearchError, said) as error:
+                asyncio.run(research(state, deadline=0.2).image_search('teal shorts'))
+            self.assertEqual((B.Ledger(path.parent / state / 'brave-ledger.sqlite3', 1000).status()['counted_this_period'],
+                              BRAVE_KEY in str(error.exception)), (counted, False))
 
 
 class Provisioning(unittest.TestCase):
