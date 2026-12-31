@@ -278,7 +278,7 @@ Accepted 2026-12-30 (#265).
 
 ## 028 Splash can serve the large models of a large Mac
 
-Proposed 2026-12-31 (#275).
+Accepted 2026-12-31 (#275).
 
 **Context.** On a 128 GB M5 Max, Splash 1.9.3 took 8 to 12 minutes for a set of five OpenCode jobs with the stock Qwen4 35B, against 14 to 23 on Ollama with the same weights. It read a long prompt at 8,182 tokens/s against 1,890, and both engines recalled every planted code up to 366K tokens (2026-12-30). On a 64 GB M3 Max the first word after 98,978 tokens came in 60 seconds against 117 (2026-12-31).
 

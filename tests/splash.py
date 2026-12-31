@@ -62,7 +62,7 @@ class Splash(unittest.TestCase):
                 (profile(cyber=role(keep_alive="1h30m")), "cyber.keep_alive on Splash")):
             self.assertIn(words, refusal(data) or "accepted", data)
 
-        chip = {"machdep.cpu.brand_string": "Apple M5 Max"}
+        chip = {"machdep.cpu.brand_string": "Apple M5 Max", "-productVersion": "26.4.1"}
         self.patched(patch.object(splash, "settings", return_value=SECTION),
                      patch.object(splash.platform, "machine", return_value="arm64"),
                      patch.object(splash, "command_output", side_effect=lambda *a, **k: chip[a[-1]]))
@@ -72,6 +72,8 @@ class Splash(unittest.TestCase):
             self.assertIn(words, splash.host_problem(128, limit))
         chip["machdep.cpu.brand_string"] = "Apple M2 Max"
         self.assertIn("M3 or newer", splash.host_problem(128, "0"))
+        chip["-productVersion"] = "26.3"
+        self.assertIn("macOS 26.4 or newer", splash.host_problem(128, "0"))
 
     def test_the_proxy_sends_limits_sampling_and_no_unasked_thinking(self):
         def params(info, name="primary"):
@@ -138,6 +140,10 @@ class Splash(unittest.TestCase):
                 {"owner": "ailocal", "sha256": sha256, "files": splash._inventory(root)}))
             return root / "__pycache__/engine.pyc"
         pin, old, changed = splash.spec(), runtime("0.9", "d" * 64), runtime("0.8", "e" * 64)
+        with patch.object(splash.urllib.request, "urlopen", return_value=io.BytesIO(b"another archive")), \
+                self.assertRaisesRegex(splash.SplashError, "pinned checksum"):
+            splash._install_runtime()
+        self.assertFalse(splash.runtime_dir().exists())
         cached = runtime(pin["version"], pin["sha256"])
         intact = splash.verify()
         cached.write_text("other")
@@ -171,7 +177,7 @@ class Splash(unittest.TestCase):
         self.patched(patch.object(splash, "_data", return_value=self.box / "state"),
                      patch.object(splash, "_runtimes", return_value=self.box / "runtimes"),
                      patch.object(splash, "settings", return_value=SECTION),
-                     patch.object(splash, "roles", return_value={"primary": role()}),
+                     patch.object(splash, "roles", return_value={"primary": {**role(), "model": "m"}}),
                      patch.object(splash, "host_problem", return_value=None),
                      patch.object(splash, "verify", return_value=True),
                      patch.object(splash, "command", side_effect=link),
@@ -180,10 +186,13 @@ class Splash(unittest.TestCase):
         (draft := splash._draft_dir()).mkdir(parents=True)
         (draft / "model.safetensors").write_text("")
 
-        def start(up, health=200, key=200, busy=()):
+        def start(up, health=200, key=200, busy=(), ollama=()):
             """Return what start did, its error and whose links stay."""
             did, up = [], set(up)
-            def fetch(url, headers=None, **_):
+            def fetch(url, headers=None, payload=None, **_):
+                if "/api/" in url:
+                    did.append(f"unload {payload['model']}" if payload["keep_alive"] == 0 else "load")
+                    return 200, b"{}"
                 server = next(one for one in splash.SERVERS if url.startswith(one.url))
                 if server.name not in up:
                     raise splash.Unreachable("refused")
@@ -196,6 +205,7 @@ class Splash(unittest.TestCase):
                 up.add(argv[-1])
             error = None
             with patch.object(splash, "http_fetch", side_effect=fetch), \
+                    patch.object(splash.model_sources, "loaded", return_value=set(ollama)), \
                     patch.object(install, "_write_agent", side_effect=write), contextlib.redirect_stdout(io.StringIO()), \
                     patch.object(install, "agent_runs", side_effect=lambda label, argv: argv[-1] in up):
                 try:
@@ -212,6 +222,14 @@ class Splash(unittest.TestCase):
         did, error, links = start(["cyber"], busy=["cyber"])
         self.assertEqual((did, links), (["free cyber"], ["cyber"]), "the busy server stays")
         self.assertIn("run ailocal start when it has finished", error)
+        with patch.object(policy, "effective_summary", return_value={"roles": {
+                "primary": {"enabled": True, "engine": "splash", "model": "m"},
+                "completion": {"enabled": True, "engine": "ollama", "model": "c"}}}):
+            self.assertEqual(start(["cyber"], ollama=["m", "c"])[0], ["free cyber", "unload m", "launch main"])
+        with patch.object(splash, "command", side_effect=splash.SplashError("Ollama does not answer")):
+            did, error, links = start(both)
+        self.assertEqual((did, links), ([], both), "a live server outlives a stopped Ollama")
+        self.assertIn("Ollama does not answer", error)
         did, error, links = start(both, key=401)
         self.assertIn("answering 401 to its own key", error)
         self.assertEqual(links, [], "launchd would retry for ever")

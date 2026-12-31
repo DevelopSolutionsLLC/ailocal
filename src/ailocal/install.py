@@ -1015,12 +1015,12 @@ def pull_models() -> int:
         else:
             if tag in sources:
                 from .model_sources import install as import_model
-                succeeded = import_model(tag, sources[tag])
+                succeeded = import_model(tag, sources[tag], check=tag in on_ollama)
             else:
                 succeeded = (_run(binary, "pull", tag).returncode == 0
                              and verify_load(tag))
             if succeeded:
-                ok(f"{tag}  installed; load checked")
+                ok(f"{tag}  installed; {'load checked' if tag in on_ollama else 'served by Splash'}")
         if not succeeded:
             warn(f"{tag}  installation incomplete")
             failed = True

@@ -593,7 +593,7 @@ def cmd_teardown(argv: list[str]) -> int:
     print("    • All ailocal containers and volumes (the Docker network goes with them)")
     print("    • The ailocal login agents, the OLLAMA_* session environment they published,")
     print("      and their logs under ~/Library/Logs/ailocal")
-    print("    • Every intact owned patched Ollama runtime")
+    print("    • Every intact owned patched Ollama runtime, and Splash with its draft model")
     print("    • Generated client presets in ailocal's roots")
     print("    • The OpenCode that ailocal installed, and its provider in OpenCode's settings")
     print("    • ailocal's lines in ~/.zshrc, its Copilot instruction file and MCP entries,")

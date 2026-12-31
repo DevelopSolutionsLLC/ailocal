@@ -8,6 +8,7 @@ Ollama: without its server an alias fails.
 """
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import platform
@@ -27,6 +28,8 @@ from .report import ok, step, warn
 KEY = "SPLASH_API_KEY"
 #: Memory in GB that macOS and Docker keep beside every model.
 SYSTEM_GB = 16
+#: The oldest macOS that the pinned engine is built for.
+MIN_MACOS = [26, 4]
 
 #: Launch agents are world-readable, so the key comes from the 0600 file.
 WRAPPER = f"""\
@@ -104,12 +107,20 @@ def _data() -> Path:
     return policy.state_root() / "splash"
 
 
+def _drafts() -> Path:
+    return _runtimes().with_name("splash-draft")
+
+
 def _draft_dir() -> Path:
-    return _data() / "draft" / settings()["draft"]["revision"]
+    return _drafts() / settings()["draft"]["revision"]
 
 
 def host_problem(ram_gb: float | None = None, wired_limit_mb: str | None = None) -> str | None:
     """Return why this Mac cannot run the profile's Splash roles, or None."""
+    version = command_output("/usr/bin/sw_vers", "-productVersion")
+    if [int(part) for part in re.findall(r"\d+", version)[:2]] < MIN_MACOS:
+        return (f"Splash needs macOS {'.'.join(map(str, MIN_MACOS))} or newer; "
+                f"this Mac has {version or 'an unreadable version'}")
     chip = command_output("/usr/sbin/sysctl", "-n", "machdep.cpu.brand_string")
     if platform.machine() != "arm64" or re.match(r"Apple M[12]\b", chip):
         return f"Splash needs an Apple M3 or newer; this Mac has {chip or platform.machine()}"
@@ -195,7 +206,8 @@ def _install_draft() -> None:
     if (target / "model.safetensors").is_file():
         return
     fetched = model_sources.fetch(settings()["draft"])
-    target.parent.mkdir(parents=True, exist_ok=True)
+    shutil.rmtree(target.parent, ignore_errors=True)    # An earlier revision.
+    target.parent.mkdir(parents=True)
     shutil.move(fetched, target)
     ok("Splash draft model installed")
 
@@ -205,7 +217,7 @@ def _link_weights(model: str, home: Path) -> tuple[Path, Path | None]:
     blobs = policy.ollama_model_store() / "blobs"
     digest = model_sources._digest(model)
     if not digest:
-        raise SplashError(f"Ollama does not list {model}; run ailocal install")
+        raise SplashError(f"Ollama does not answer or does not list {model}; start Ollama, or run ailocal install")
     layers = json.loads((blobs / f"sha256-{digest.removeprefix('sha256:')}").read_text())["layers"]
     kinds = {"application/vnd.ollama.image.model": [], "application/vnd.ollama.image.projector": []}
     for layer in layers:
@@ -282,17 +294,23 @@ def _alive(server: Server) -> bool:
 def _released(server: Server) -> bool:
     """Ask the server to free its weights; return whether it holds none.
 
-    It refuses while it answers or loads. A later request loads them again.
+    It answers 409 or 503 while it works or loads, and any other error when it
+    holds nothing. A later request loads the weights again.
     """
     try:
-        return _ask(server, "/v1/memory/release", payload={}, timeout=10) == 200
+        return _ask(server, "/v1/memory/release", payload={}, timeout=10) not in (409, 503)
     except Unreachable:
         return True
 
 
 def install() -> None:
-    """Fetch the runtime and the draft model; the only step that downloads."""
+    """Fetch the runtime and the draft model; the only step that downloads.
+
+    A profile without a Splash role needs neither, so they are deleted.
+    """
     if not roles():
+        if _runtimes().is_dir() or _drafts().is_dir():
+            remove()
         return
     step("Splash")
     if problem := host_problem():
@@ -319,6 +337,16 @@ def stop(*servers: Server) -> bool:
     return existed
 
 
+def _free_ollama() -> None:
+    """Unload the models that Splash serves now from Ollama's memory."""
+    every = policy.effective_summary()["roles"].values()
+    kept = {role["model"] for role in every if role["enabled"] and role["engine"] != "splash"}
+    for model in ({role["model"] for role in roles().values()} - kept) & model_sources.loaded():
+        with contextlib.suppress(Unreachable):
+            http_fetch(f"{policy.ollama_url().rstrip('/')}/api/generate", payload={"model": model, "keep_alive": 0},
+                       timeout=30)
+
+
 def _launch(server: Server) -> None:
     """Run one server, or keep the one that already runs this command."""
     from . import install as services
@@ -329,6 +357,7 @@ def _launch(server: Server) -> None:
         if not wait_until(lambda: all(map(_released, others)), 60, 1):
             raise SplashError("the other Splash model is answering and keeps its memory; run ailocal start "
                               "when it has finished")
+        _free_ollama()
         services._write_agent(server.label, argv, keep_alive=True,
                               env={"SPLASH_DATA_DIR": str(server.home / "data")}, cwd=runtime_dir())
         wait_until(lambda: state(server) == "ready", 120, 1)
@@ -339,8 +368,8 @@ def _launch(server: Server) -> None:
 def start() -> None:
     """Run the servers the profile asks for and remove the others.
 
-    A server that cannot run is unregistered, or launchd would retry for ever;
-    the other one stays.
+    A dead server is unregistered, or launchd would retry for ever. A live one
+    stays, with the command it has.
     """
     wanted = [server for server in SERVERS if roles(server)]
     for server in SERVERS:
@@ -360,7 +389,8 @@ def start() -> None:
         try:
             _launch(server)
         except (OSError, ValueError, SplashError) as error:
-            stop(server)
+            if not _alive(server):
+                stop(server)
             failed.append(f"{aliases}: {error}")
             continue
         if state(server) == "ready":
@@ -375,7 +405,8 @@ def start() -> None:
 def remove() -> None:
     """Remove the agent, the links, the draft and every intact runtime."""
     stop()
-    shutil.rmtree(_data(), ignore_errors=True)
+    for root in (_data(), _drafts()):
+        shutil.rmtree(root, ignore_errors=True)
     for path in (kept := _prune()):
         warn(f"kept a modified Splash runtime; delete it yourself if you do not use it: {path}")
     if _runtimes().is_dir() and not kept:

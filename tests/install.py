@@ -229,13 +229,15 @@ def silent_start():
     """Return exit code and success message of starts nothing answers."""
     from ailocal import generation, opencode_setup, runtime, splash, tls
     got = {}
-    for label, (ready, lan, problem) in {"proxy silent": (False, "", ""), "sidecar silent": (True, "192.168.1.9", "no answer")}.items():
+    for label, (ready, lan, problem, serving) in {
+            "proxy silent": (False, "", "", None), "sidecar silent": (True, "192.168.1.9", "no answer", None),
+            "Splash silent": (True, "", "", splash.SplashError("dead")), "all answer": (True, "", "", None)}.items():
         out = io.StringIO()
         with tempfile.TemporaryDirectory() as box, po(runtime.policy, "state_root", return_value=Path(box)), \
                 po(runtime, "_require_tls", return_value=(lan, [])), po(runtime, "_preflight"), po(generation, "main", return_value=0), \
                 po(runtime, "_running", return_value=[]), po(runtime, "compose"), po(runtime, "_config_fingerprint", return_value="x"), \
                 po(runtime, "wait_ready", return_value=ready), po(tls, "url", return_value="https://lan"), po(tls, "probe", return_value=problem), \
-                po(tls, "trust_note", return_value="ca"), po(opencode_setup, "refresh"), po(splash, "start"), po(I.time, "sleep"), contextlib.redirect_stdout(out):
+                po(tls, "trust_note", return_value="ca"), po(opencode_setup, "refresh"), po(splash, "start", side_effect=serving), po(I.time, "sleep"), contextlib.redirect_stdout(out):
             got[label] = runtime.cmd_start([]), "ailocal is running" in out.getvalue()
     return got
 
@@ -372,9 +374,10 @@ def teardown():
         declined = runtime.cmd_teardown([]), runtime.cmd_stop(["--volumes"])
     starts = silent_start()
     check(declined == (1, 1) and not (compose_call.called or agents.called or writes.called)
-          and starts == {"proxy silent": (1, False), "sidecar silent": (1, False)},
-          "a declined teardown or volume wipe exits 1 and changes nothing; a start whose proxy or TLS sidecar never "
-          "answers exits 1 and does not say that ailocal is running (#260)", repr((declined, starts)))
+          and starts == {**dict.fromkeys(("proxy silent", "sidecar silent", "Splash silent"), (1, False)),
+                         "all answer": (0, True)},
+          "a declined teardown or volume wipe exits 1 and changes nothing; a start whose proxy, TLS sidecar or Splash "
+          "never answers exits 1 and does not say that ailocal is running (#260)", repr((declined, starts)))
 
 
 def main() -> int:

@@ -52,8 +52,12 @@ class Splash(BaseHTTPRequestHandler):
         pass
 
 
-def ask_both(turns, hook=True, **answers):
-    """Send requests at once; return most loaded, served and errors."""
+def ask_both(turns, hook=True, text=False, **answers):
+    """Send requests at once; return most loaded, served and errors.
+
+    With `answers` every request is for cyber, and a busy main gets free after
+    them: one more request then has to be served.
+    """
     seen, pair = {"loaded": set(), "most": 0, "served": 0}, {}
     for name in ("main", "cyber"):
         pair[name] = ThreadingHTTPServer(("127.0.0.1", 0), Splash)
@@ -64,13 +68,19 @@ def ask_both(turns, hook=True, **answers):
         pair["main"].shutdown()
         pair["main"].server_close()
     calls = litellm.Router(model_list=[{"model_name": f"ailocal-{name}", "litellm_params": {
-        "model": "custom_openai/m", "api_base": base, "api_key": "key"}} for name, base in bases.items()], num_retries=0)
+        "model": "custom_openai/m", "api_base": base, "api_key": "key"}} for name, base in bases.items()], num_retries=0, allowed_fails=2, cooldown_time=30)
 
     async def run():
         names = ["cyber"] * turns if answers else ["main", "cyber"] * (turns // 2)
-        return await asyncio.gather(*(calls.acompletion(
-            model=f"ailocal-{name}", messages=[{"role": "user", "content": "x"}]) for name in names),
-            return_exceptions=True)
+        def ask(name):
+            if text:
+                return calls.atext_completion(model=f"ailocal-{name}", prompt="x")
+            return calls.acompletion(model=f"ailocal-{name}", messages=[{"role": "user", "content": "x"}])
+        out = await asyncio.gather(*map(ask, names), return_exceptions=True)
+        if answers.get("main") == 409:
+            pair["main"].answer = None
+            await ask("cyber")
+        return out
     kept, litellm.callbacks, proxy_server.llm_router = litellm.callbacks, [room.ModelRoom()] if hook else [], calls
     try:
         out = asyncio.run(run())
@@ -80,15 +90,20 @@ def ask_both(turns, hook=True, **answers):
 
 
 room.PAUSE_S, room.SENT_S, room.WAIT_S = 0.01, 0.2, 20
-together, turns = ask_both(8, hook=False), ask_both(8)
-check(together[0] == 2 and turns == (1, 8, []),
-      "requests for both models at the same moment are all answered with one model in memory (#275)", (together, turns))
+together, turns, texts = ask_both(8, hook=False), ask_both(8), ask_both(8, text=True)
+check(together[0] == 2 and turns == texts == (1, 8, []),
+      "chat and text requests for both models at once are all answered with one model in memory (#275)",
+      (together, turns, texts))
 down, dead = ask_both(1, main="down"), ask_both(1, main=500)
 room.WAIT_S = 0.1
-busy, key = ask_both(1, main=409), ask_both(1, main=401)
-check(down[1:] == dead[1:] == (1, []) and busy[1] == key[1] == 0
+key = ask_both(1, main=401)
+room.WAIT_S, began = 0.6, time.monotonic()
+busy = ask_both(4, main=409)
+waited = time.monotonic() - began
+check(down[1:] == dead[1:] == (1, []) and key[1] == 0 and busy[1] == 1 and len(busy[2]) == 4
       and "ailocal-main is still answering" in busy[2][0] and "SPLASH_API_KEY" in key[2][0],
       "a server that is down or dead holds no room; one that stays busy or refuses the key fails the request with "
       "the reason", (down, dead, busy, key))
+check(0.6 < waited < 1.4, "requests that wait in line share one limit; the next one is served at once", waited)
 
 sys.exit(suite.report())

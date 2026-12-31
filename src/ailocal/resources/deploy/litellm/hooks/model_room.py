@@ -51,35 +51,35 @@ class ModelRoom(CustomLogger):
         self._sent: dict[str, float] = {}
         self._client: httpx.AsyncClient | None = None
 
-    async def _released(self, base: str, key: object) -> bool:
-        """Ask a server to free its weights; return whether it holds none."""
+    async def _held(self, base: str, key: object) -> str | None:
+        """Ask a server to free its weights; return why it cannot, or None."""
         if time.monotonic() - self._sent.get(base, -SENT_S) < SENT_S:
-            return False
+            return "is still answering"
         self._client = client = self._client or httpx.AsyncClient(timeout=10, trust_env=False)
         try:
             reply = await client.post(f"{base}/memory/release", json={},
                                       headers={"Authorization": f"Bearer {key}"})
         except httpx.ConnectError:
-            return True         # No server, so nothing in memory.
+            return None         # No server, so nothing in memory.
         except httpx.TransportError as error:
             log.warning("model_room: %s did not answer a release: %r", base, error)
-            return False
+            return "does not respond"
         if reply.status_code in (401, 403):
             raise RuntimeError(f"{base} refused SPLASH_API_KEY; run ailocal start")
         # 409 and 503 are a busy, loading or recovering engine; 500 a dead one.
-        return reply.status_code not in (409, 503)
+        return "is still answering" if reply.status_code in (409, 503) else None
 
     async def async_pre_call_deployment_hook(self, kwargs: dict[str, Any], call_type: CallTypes | None) -> None:
         base, known = kwargs.get("api_base"), servers()
-        if call_type != CallTypes.acompletion or base not in known:
+        if call_type not in (CallTypes.acompletion, CallTypes.atext_completion) or base not in known:
             return
+        end = time.monotonic() + WAIT_S     # The wait for a turn counts too.
         async with self._turn:
-            end = time.monotonic() + WAIT_S
             for other, alias in known.items():
-                while other != base and not await self._released(other, kwargs.get("api_key")):
+                while other != base and (why := await self._held(other, kwargs.get("api_key"))):
                     if time.monotonic() > end:
                         raise litellm.ServiceUnavailableError(
-                            f"{alias} is still answering, and only one of the two models fits in memory. "
+                            f"{alias} {why}, and only one of the two models fits in memory. "
                             f"{known[base]} can start when it has finished: try again then.",
                             llm_provider="custom_openai", model=str(kwargs.get("model")))
                     await asyncio.sleep(PAUSE_S)
