@@ -206,12 +206,15 @@ def managed_ollama() -> None:
                  "no listener": (str(link), [str(link), "serve"], ""),
                  "dangling cask symlink": (str(link), [str(link), "serve"], str(real)),
                  "settings of an older release": (str(link), [str(link), "serve"], str(real)),
+                 "32 GB without the cache limit": (str(link), [str(link), "serve"], str(real)),
+                 "64 GB with the limit of 32 GB": (str(link), [str(link), "serve"], str(real)),
                  "selected binary on 11434": (str(link), [str(link), "serve"], str(real))}
         got = {}
         for label, (selected, program, running) in cases.items():
             plist.unlink(missing_ok=True)
             if selected:
                 held = {k: v for k, v in install._ollama_env().items() if label != "settings of an older release" or k != "OLLAMA_NO_CLOUD"} | {"OLLAMA_NUM_PARALLEL": "2", "OLLAMA_MODELS": "/other"}
+                held |= install.SMALL_RUNNER_ENV if "with the limit" in label else {}
                 plist.write_bytes(plistlib.dumps({"ProgramArguments": program, "EnvironmentVariables": held}))
             if label == "dangling cask symlink":
                 real.unlink()
@@ -219,9 +222,11 @@ def managed_ollama() -> None:
                 real.write_text("")
             with patch.object(S, "MANAGED_OLLAMA", plist), \
                     patch.object(P, "ollama_binary", return_value=selected or str(link)), \
+                    patch.object(P, "resolve_active_tier", return_value="32gb" if label.startswith("32") else "64gb"), \
                     patch.object(S, "_listener_executable", return_value=running):
                 r = S.check_managed_ollama_runtime()
-            got[label] = r.status if r.status is PASS or r.remediation == "ailocal install" else "no-remediation"
+            remedy = "ailocal install" + (f" --profile {label[:2]}gb" if " GB with" in label else " --profile 64gb" if "older" in label else "")
+            got[label] = r.status if r.status is PASS or r.remediation == remedy else "no-remediation"
         # A cask Ollama also needs this release's watcher (#258).
         cask = Path(box).resolve() / "Caskroom/ollama/1.0/ollama"
         (link := Path(box) / "cask-link").symlink_to(cask)
@@ -234,6 +239,7 @@ def managed_ollama() -> None:
             if held:
                 plist.with_name("com.ailocal.ollama-watch.plist").write_bytes(plistlib.dumps({"ProgramArguments": held}))
             with patch.object(S, "MANAGED_OLLAMA", plist), patch.object(P, "ollama_binary", return_value=str(link)), \
+                    patch.object(P, "resolve_active_tier", return_value="64gb"), \
                     patch.object(S, "_listener_executable", return_value=str(cask)), \
                     patch.object(S, "_agent_loaded", return_value=label != "watcher not loaded"):
                 r = S.check_managed_ollama_runtime()

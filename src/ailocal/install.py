@@ -53,6 +53,10 @@ OLLAMA_ENV = {
     # A `:cloud` model would send prompts to ollama.com under a local name.
     "OLLAMA_NO_CLOUD": "1",
 }
+#: llama-server's own limits on 16 and 32 GB; Ollama sets none and passes these
+#: on. By default old prompts take up to 8 GiB of RAM beside the model (#286).
+#: A conversation above the limit is not kept at all, so 2 GiB is a floor.
+SMALL_RUNNER_ENV = {"LLAMA_ARG_CACHE_RAM": "2048", "LLAMA_ARG_CTX_CHECKPOINTS": "4"}
 
 
 def _ollama_env() -> dict[str, str]:
@@ -62,6 +66,16 @@ def _ollama_env() -> dict[str, str]:
     if parallel not in ("1", "2"):
         raise ValueError("AILOCAL_OLLAMA_NUM_PARALLEL must be 1 or 2")
     return dict(OLLAMA_ENV, OLLAMA_NUM_PARALLEL=parallel)
+
+
+def runner_env() -> dict[str, str]:
+    """Return the llama-server limits that the selected profile needs."""
+    return dict(SMALL_RUNNER_ENV) if policy.resolve_active_tier() in ("16gb", "32gb") else {}
+
+
+def _service_env() -> dict[str, str]:
+    """Return the daemon's environment; shells do not get the runner's part."""
+    return _ollama_env() | runner_env()
 
 
 def _run(*args: str | Path, check: bool = False, capture: bool = False,
@@ -839,7 +853,7 @@ def _ollama_is_current(binary: str) -> bool:
         # Same version ≠ same file: app and cask both shipped 0.40.14 (#74).
         if (not Path(binary).is_file()
                 or actual.get("ProgramArguments") != [binary, "serve"]
-                or actual.get("EnvironmentVariables") != _ollama_env()
+                or actual.get("EnvironmentVariables") != _service_env()
                 or actual.get("KeepAlive") is not True):
             return False
         job = _run("launchctl", "print", f"gui/{os.getuid()}/com.ailocal.ollama", capture=True)
@@ -857,7 +871,7 @@ def _activate_ollama(binary: str) -> None:
     previous = path.read_bytes() if path.is_file() else None
     try:
         _write_agent("com.ailocal.ollama", [binary, "serve"], keep_alive=True,
-                     env=_ollama_env())
+                     env=_service_env())
         from .checks.services import http_json, Unreachable
         observed = "no response"
 
@@ -901,7 +915,7 @@ def configure_ollama_services(*, binary: str | None = None) -> int:
     launchd is the only mode: the `ollama-binary` cask has no app to read a
     `launchctl setenv` environment, so an env-only install left no server (#74).
     """
-    _ollama_env()  # Reject an invalid operator override before changing a service.
+    _service_env()  # Reject an invalid operator override before changing a service.
     _prepare_model_store()
     _migrate_model_store()
 

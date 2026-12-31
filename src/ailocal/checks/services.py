@@ -429,16 +429,16 @@ def check_managed_ollama_runtime() -> CheckResult:
     `ailocal start` after an upgrade does not rewrite the agent's settings.
     """
     import plistlib
-    from ..install import OLLAMA_ENV, ollama_watch_command
+    from ..install import OLLAMA_ENV, SMALL_RUNNER_ENV, ollama_watch_command, runner_env
     fix = "ailocal install"
     try:
         with MANAGED_OLLAMA.open("rb") as stream:
             agent = plistlib.load(stream)
         program, held = agent.get("ProgramArguments") or [], agent.get("EnvironmentVariables") or {}
-        binary = policy.ollama_binary()
+        binary, wanted = policy.ollama_binary(), OLLAMA_ENV | runner_env()
     except FileNotFoundError:
         return CheckResult("ollama-service", FAIL, "ailocal's Ollama service is not installed", remediation=fix)
-    except (OSError, ValueError, SystemExit) as error:
+    except (OSError, ValueError, SystemExit, policy.ProfileError) as error:
         return CheckResult("ollama-service", FAIL, f"managed Ollama service unreadable ({error})",
                            remediation=fix)
     if program != [binary, "serve"]:
@@ -447,10 +447,12 @@ def check_managed_ollama_runtime() -> CheckResult:
                            remediation=fix)
     # The operator may choose these two, and this shell may not hold the choice.
     chosen = ("OLLAMA_NUM_PARALLEL", "OLLAMA_MODELS")
-    stale = [k for k, v in OLLAMA_ENV.items() if k not in chosen and held.get(k) != v]
+    stale = [k for k in {**wanted, **SMALL_RUNNER_ENV} if k not in chosen and held.get(k) != wanted.get(k)]
     if stale:
+        # A plain install would select the tier of this Mac's memory again.
         return CheckResult("ollama-service", FAIL,
-                           f"com.ailocal.ollama runs with old settings: {', '.join(stale)}", remediation=fix)
+                           f"com.ailocal.ollama runs with old settings: {', '.join(stale)}",
+                           remediation=f"{fix} --profile {policy.resolve_active_tier()}")
     if not pathlib.Path(binary).is_file():
         return CheckResult("ollama-service", FAIL, f"{binary} does not exist", remediation=fix)
     running, want = _listener_executable(), os.path.realpath(binary)

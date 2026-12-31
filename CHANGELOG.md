@@ -2,6 +2,12 @@
 
 Release policy and the meaning of each bump: [docs/maintenance.md](docs/maintenance.md#releasing).
 
+## v0.25.1 (2026-12-31, patch) — More free memory on 16 and 32 GB Macs
+
+### Fixed
+
+- On the 16 and 32 GB profiles Ollama's service now limits llama-server's cache of earlier prompts to 2 GiB and 4 checkpoints per prompt (#286). The default of 8 GiB filled up beside the model and made a 32 GB Mac swap. The change takes effect with `ailocal install`. A long conversation whose state exceeds the limit is read again from the start after another request came between.
+
 ## v0.25.0 (2026-12-31, minor) — A Mac with Splash can run without Ollama
 
 ### Added

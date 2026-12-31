@@ -29,7 +29,7 @@ Omit `--ca-file` when the gateway certificate verifies with the client runtime's
 brew install --cask docker-desktop ollama-binary     # open Docker Desktop once afterwards
 brew install pipx ripgrep trivy cosign                # cosign is recommended, the rest required
 brew install --cask claude-code codex visual-studio-code   # any you want; open VS Code once
-pipx install git+https://github.com/DevelopSolutionsLLC/ailocal.git@v0.25.0
+pipx install git+https://github.com/DevelopSolutionsLLC/ailocal.git@v0.25.1
 ailocal install
 ailocal check                                        # success: CHECK: OK on the last line
 ```
@@ -57,7 +57,7 @@ opencode            # OpenCode with your local models
 | `ailocal status` | what is loaded now |
 | `ailocal check` | verify the whole installation end to end |
 | `ailocal clients` | configure clients installed later; `--remove` reverses it |
-| `ailocal profile use <tier>` | override the detected tier, then `ailocal start` |
+| `ailocal install --profile <tier>` | override the detected tier; a plain `ailocal install` detects it again |
 | `ailocal bind lan` / `local` | expose the proxy on the LAN over TLS only, or not (default `local`) |
 | `ailocal key set` | set the master key from stdin, to share one key across Macs |
 | `ailocal models require <tag>` | pull a model an app needs; `--digest` pins its build |

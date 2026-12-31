@@ -151,7 +151,7 @@ Windows are totals including the output reserve (K = 1,024 tokens). The 0.15 rol
 
 | To | Run |
 |---|---|
-| override the detected tier | `ailocal profile use 32gb`, then `ailocal start` |
+| override the detected tier | `ailocal install --profile 32gb`; a plain `ailocal install` detects it again |
 | change a model or its sampling | edit `~/.config/ailocal/profiles/<tier>.toml`, then `ailocal start`; edits survive upgrades |
 | adopt newly shipped models, keeping your budgets | `ailocal install --upgrade-models` (originals backed up) |
 | take every shipped default | `ailocal install --reset-config` (your edits backed up) |
