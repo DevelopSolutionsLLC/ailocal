@@ -70,6 +70,8 @@ services:
       # Defaulted HERE, not persisted in a file: the value is a constant of the
       # deployment, and only a user who differs from it needs to say so.
       - OLLAMA_URL=${OLLAMA_URL:-http://host.docker.internal:11434}
+      # Used only by a role with engine = "splash".
+      - SPLASH_API_KEY=${SPLASH_API_KEY:-}
       # Optional cloud fallback — disabled unless you add a key AND uncomment a
       # cloud-backed model block in the generated config.yaml.
       - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY}

@@ -16,7 +16,7 @@ from pathlib import Path
 from . import policy
 
 #: From os.urandom; never rotated on upgrade: client cfgs embed the value.
-GENERATED = ("LITELLM_MASTER_KEY", "SEARXNG_SECRET")
+GENERATED = ("LITELLM_MASTER_KEY", "SEARXNG_SECRET", "SPLASH_API_KEY")
 
 #: Always in the user file, even empty: empty means "not using this provider".
 USER_ALWAYS = ("ANTHROPIC_API_KEY", "OPENAI_API_KEY", "BRAVE_API", "ENABLE_CLOUD")
@@ -129,6 +129,8 @@ def ensure_generated() -> dict[str, str]:
     if not made.get("SEARXNG_SECRET"):
         # SearXNG refuses to start without a real secret.
         made["SEARXNG_SECRET"] = os.urandom(32).hex()
+    if not made.get("SPLASH_API_KEY"):
+        made["SPLASH_API_KEY"] = os.urandom(32).hex()
     _write(path, _GENERATED_HEADER.format(user=user_file()),
            {k: made[k] for k in GENERATED})
     return parse(path)

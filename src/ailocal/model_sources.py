@@ -319,7 +319,7 @@ def _native(model: str, source: dict) -> bool:
         except Unreachable:
             print(f"  Source pull {name} was not removed; `ollama rm {name}` tidies the list",
                   flush=True)
-    return verify_load(model)
+    return True
 
 
 def _report_kept(source: dict) -> None:
@@ -357,18 +357,19 @@ def _import_snapshot(model: str, source: dict, root: Path) -> bool:
         shown = json.loads(raw)
         if (shown.get("renderer"), shown.get("parser")) != (source["renderer"], source["parser"]):
             raise ValueError("the import did not keep its renderer and parser")
-    return verify_load(model)
+    return True
 
 
-def install(model: str, source: dict) -> bool:
+def install(model: str, source: dict, check: bool = True) -> bool:
+    """Import a pinned model; `check` that Ollama can load it."""
     try:
         if "model" in source:
-            if not _native(model, source):
+            if not _native(model, source) or check and not verify_load(model):
                 return False
             _record(model, source)
             return True
         root = fetch(source)
-        if not _import_snapshot(model, source, root):
+        if not _import_snapshot(model, source, root) or check and not verify_load(model):
             _report_kept(source)
             return False
         _record(model, source)

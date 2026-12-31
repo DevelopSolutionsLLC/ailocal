@@ -12,9 +12,13 @@ import re
 import shutil
 import subprocess
 import urllib.request
+from typing import TYPE_CHECKING
 
 from .. import policy, runtime
 from . import BLOCKED, FAIL, PASS, SKIP, WARN, CheckResult
+
+if TYPE_CHECKING:
+    from ..splash import Server
 
 # Callers may adjust a timeout but never drop it: unbounded → a hung check.
 CONNECT_TIMEOUT = 5      # reachability and metadata
@@ -331,6 +335,33 @@ def check_ollama() -> CheckResult:
         return CheckResult("ollama", PASS, "Ollama responding")
     return CheckResult("ollama", FAIL, "Ollama not responding",
                        remediation="Start Ollama, then: ailocal start")
+
+
+def check_splash() -> list[CheckResult]:
+    """Check the servers that roles with `engine = "splash"` depend on."""
+    from .. import splash
+    if not splash.roles():
+        return []
+    if problem := splash.host_problem():
+        return [CheckResult("splash", FAIL, "this Mac cannot run the profile's Splash roles", problem)]
+    if not splash.verify():
+        return [CheckResult("splash", FAIL, "the Splash runtime is absent or modified", remediation="ailocal install")]
+    return [_check_splash_server(server) for server in splash.SERVERS if splash.roles(server)]
+
+
+def _check_splash_server(server: Server) -> CheckResult:
+    from .. import primitives, splash
+    name, aliases = f"splash-{server.name}", ", ".join(splash.roles(server))
+    if (state := splash.state(server)) == "not ready":
+        return CheckResult(name, WARN, f"Splash for {aliases} runs but is not ready: memory is short or its "
+                           "engine is recovering")
+    if state != "ready":
+        return CheckResult(name, FAIL, f"Splash for {aliases} is {state}", remediation="ailocal start")
+    status, _ = primitives.fetch(f"{server.url}/v1/models", direct=True)
+    if status != 401:
+        return CheckResult(name, FAIL, f"Splash for {aliases} answered {status} to a request without a key")
+    return CheckResult(name, PASS, f"Splash {splash.spec()['version']} serves {aliases}, "
+                       "is intact, accepts its key and refuses a request without it")
 
 
 def check_models_present(required: list[str]) -> CheckResult:

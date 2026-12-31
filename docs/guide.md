@@ -158,6 +158,30 @@ Windows are totals including the output reserve (K = 1,024 tokens). The 0.15 rol
 | allow two parallel Ollama requests where measured | `AILOCAL_OLLAMA_NUM_PARALLEL=2` in `.env.local`, then `ailocal install --yes` |
 | return to stock Ollama from the patched runtime | `ailocal install --yes --ollama-patch none` with a profile that does not require the patch |
 
+On an M3 or newer with macOS 26.4, the large models can run on [Splash](architecture.md#splash), which reads and writes faster than Ollama with the same Qwen4 35B files. No shipped profile uses it. To switch, edit the profile and run `ailocal install`:
+
+1. Give `[primary]` and `[fast]` the same Qwen4 35B GGUF, and `[cyber]` its own if it is to run on Splash too. A model of another family needs a draft model made for it.
+2. Add `engine = "splash"` to each of them.
+3. Add the `[splash]` section.
+
+```toml
+[primary]   # and the same three lines in [fast]
+engine = "splash"
+active = "qwen4:35b-calibrated"
+source = {"repository" = "unsloth/Qwen4-35B-A3B-GGUF", "revision" = "e1bd2361e113c6445bcacb4f1f9c8b99e46a2dda", "files" = ["UD-Q4_K_M/Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf", "UD-Q4_K_M/Qwen4-35B-A3B-UD-Q4_K_M-00002-of-00002.gguf", "mmproj-BF16.gguf"], "renderer" = "qwen4", "parser" = "qwen4"}
+
+[splash]
+draft = {"repository" = "incoai/Qwen4-35B-A3B-DFlash2", "revision" = "c57d1bbcaafd9d1f76926faeec721d46328d4272"}
+max_memory_gb = 36  # the most one Splash model takes on the GPU
+reserve_gb = 12     # what runs beside it: renders, Ollama models
+```
+
+`max_memory_gb + reserve_gb + 16` must fit in the Mac's memory: `reserve_gb` is at most 12 on a 64 GB Mac and 76 on a 128 GB Mac.
+
+`keep_alive` in the role is the time that its model stays in memory after its last use: one duration such as `"20m"` or `"6h"`, or `-1` for always. After a change by hand, run `ailocal start`. The main model and the cyber model take turns: the one you use frees the other, and a switch takes a few seconds.
+
+To go back, remove the `engine` lines and run `ailocal start`. The next `ailocal install` deletes Splash and its draft model.
+
 The patched Ollama runtime is built only for `--ollama-patch` or a role that declares it, and needs Go and Xcode's command-line tools; no shipped profile requires it.
 
 ## Defaults and claude-local variables

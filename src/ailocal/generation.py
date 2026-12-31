@@ -17,7 +17,7 @@ from collections.abc import Sequence
 from datetime import datetime, timezone
 from pathlib import Path
 
-from ailocal import policy as _pc, runtime
+from ailocal import policy as _pc, runtime, splash
 from ailocal.guidance import render as render_guidance
 from ailocal.report import dim, ok, step, warn  # noqa: F401
 
@@ -157,30 +157,13 @@ def ctx_of(info: dict) -> int:
 
 # LiteLLM model_list
 
-def gen_role_block(role: str, info: dict) -> str:
-    num_ctx = ctx_of(info)
-    backend = backend_of(info)
+def _ollama_params(info: dict) -> list[str]:
+    """Return the litellm_params that call Ollama's native chat API."""
     ka = norm_keep_alive(info.get("keep_alive"))
-
-    # Every capability is conversational; no profile declares `provider`.
-    provider = "ollama_chat"
-
-    reasoning = bool(info.get("reasoning"))
-    tooling   = role != "completion"
-    parallel  = tooling and not reasoning and role != "cyber"
-    _g        = _geom(info)
-    max_out   = _g["max_output"]
-    desc      = info.get("role", "")
-    # No max_output → admission uncomputable; a guess advertises a false window.
-    if max_out is None:
-        raise SystemExit(f"invalid geometry: {role} declares no max_output")
-
     params = [
-        f"  - model_name: {mn(role)}",
-        f"    litellm_params:",
-        f"      model: {provider}/{backend}",
+        f"      model: ollama_chat/{backend_of(info)}",
         f"      api_base: os.environ/OLLAMA_URL",
-        f"      num_ctx: {num_ctx}",
+        f"      num_ctx: {ctx_of(info)}",
     ]
     # Use Ollama's native option names. repeat_penalty=1 disables the penalty.
     for key in ("temperature", "top_p", "top_k", "min_p",
@@ -194,17 +177,62 @@ def gen_role_block(role: str, info: dict) -> str:
         params.append(f"      stop: {json.dumps(info['stop'])}")
     # num_predict is the only ceiling the backend honours; per-request
     # max_tokens does not bind (LiteLLM 1.93.0 and 1.98.0, ollama_chat).
-    if _g["num_predict"] is not None:
-        params.append(f"      num_predict: {_g['num_predict']}")
+    params.append(f"      num_predict: {_geom(info)['num_predict']}")
     if ka is not None:
         params.append(f"      keep_alive: {ka}")
-    if not reasoning:
+    if not info.get("reasoning"):
         # think:false only for non-reasoning models: they 400 on Claude Code's
         # `thinking`; reasoning ones would lose their main capability.
         params.append('      additional_drop_params: ["thinking", "reasoning_effort"]')
         params.append("      think: false")
     else:
         params.append("      think: true")
+    return params
+
+
+def _splash_params(role: str, info: dict) -> list[str]:
+    """Return the litellm_params that call Splash.
+
+    `custom_openai` sends chat, Responses and Messages requests alike to chat
+    completions. With `openai`, LiteLLM 1.114.2 sent the last two to /responses
+    without the role's output limit and presence_penalty.
+    """
+    body = {name: info[key] for key, name in (("top_k", "top_k"), ("min_p", "min_p"),
+                                              ("repeat_penalty", "repetition_penalty"))
+            if info.get(key) not in (None, "")}
+    # reasoning_router adds Ollama's `think` when a client sends an effort.
+    dropped = ["think"]
+    if not info.get("reasoning"):
+        dropped += ["thinking", "reasoning_effort"]
+        body["chat_template_kwargs"] = {"enable_thinking": False}
+    return [
+        f"      model: custom_openai/{backend_of(info)}",
+        f"      api_base: {splash.server_of(role).container_url}",
+        f"      api_key: os.environ/{splash.KEY}",
+        *(f"      {key}: {info[key]}" for key in ("temperature", "top_p", "presence_penalty")
+          if info.get(key) not in (None, "")),
+        *([f"      stop: {json.dumps(info['stop'])}"] if info.get("stop") else []),
+        f"      max_tokens: {_geom(info)['max_output']}",
+        *(['      allowed_openai_params: ["reasoning_effort"]'] if info.get("reasoning") else []),
+        f"      additional_drop_params: {json.dumps(dropped)}",
+        f"      extra_body: {json.dumps(body)}",
+    ]
+
+
+def gen_role_block(role: str, info: dict) -> str:
+    backend = backend_of(info)
+    reasoning = bool(info.get("reasoning"))
+    tooling   = role != "completion"
+    parallel  = tooling and not reasoning and role != "cyber"
+    _g        = _geom(info)
+    max_out   = _g["max_output"]
+    desc      = info.get("role", "")
+    # No max_output → admission uncomputable; a guess advertises a false window.
+    if max_out is None:
+        raise SystemExit(f"invalid geometry: {role} declares no max_output")
+
+    params = [f"  - model_name: {mn(role)}", f"    litellm_params:",
+              *(_splash_params(role, info) if info.get("engine") == "splash" else _ollama_params(info))]
 
     mi = [
         f"    model_info:",
@@ -314,6 +342,7 @@ def write_caps_json(models: dict[str, dict]) -> bool:
             "name": name,
             "role": info.get("role", name),
             "backend": backend_of(info),
+            "engine": info.get("engine", "ollama"),
             "preferred": flow_list(info.get("preferred")),
             "context": ctx_of(info),
             "keep_alive": ka,

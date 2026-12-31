@@ -46,7 +46,7 @@ python3 tests/gate.py          # the regression gate
 python3 tests/gate.py --full   # adds the client compatibility matrix; required before a release
 ```
 
-The gate runs one suite per area — `policy`, `clients`, `install`, `audit`, `imagescan`, `ollama-patch`, `gateway`, `gateway-impl` (inside the proxy image), `guidance`, `research`, `artifacts`, `checks`, `tls`, `local_endpoint`, `remote`, `remote_failures`, `remote_install`, `remote_launch`, `remote_cli`, `opencode`, `measurement-contracts` — then the repository invariants. Each suite runs alone as `python3 tests/<name>.py`.
+The gate runs one suite per area — `policy`, `clients`, `install`, `audit`, `imagescan`, `ollama-patch`, `splash`, `gateway`, `gateway-impl` and `model-room` (inside the proxy image), `guidance`, `research`, `artifacts`, `checks`, `tls`, `local_endpoint`, `remote`, `remote_failures`, `remote_install`, `remote_launch`, `remote_cli`, `opencode`, `measurement-contracts` — then the repository invariants. Each suite runs alone as `python3 tests/<name>.py`.
 
 To test against scratch roots, set `AILOCAL_CONFIG`, `AILOCAL_CLIENTS`, `AILOCAL_STATE`, `AILOCAL_RUNTIMES`, `CLAUDE_CONFIG_DIR`, `CODEX_HOME` and `AILOCAL_VSCODE_USER`. Never point `HOME` elsewhere: a real CLI then looks for a login keychain there and macOS shows a dialog.
 
@@ -90,7 +90,7 @@ FIVE roots. Each has ONE owner and ONE lifecycle, and `policy.py` is the only pl
 | `~/.config/ailocal` | `AILOCAL_CONFIG` | **the operator** — `profiles/`, `.env.local` | preserved; a shipped default is replaced only while it still matches the digest recorded at install |
 | `~/.config/ailocal` | `AILOCAL_CLIENTS` | **ailocal** — generated client config | disposable; rewritten on every `ailocal start` |
 | `~/.local/state/ailocal` | `AILOCAL_STATE` | ailocal | disposable; between a removal and the next `ailocal clients`, `opencode-removed.json` holds the OpenCode settings to put back |
-| `~/.local/share/ailocal/runtimes` | `AILOCAL_RUNTIMES` | ailocal | immutable versioned installs; teardown removes intact owned payloads and preserves modified/foreign files. The tested OpenCode is in `opencode/` beside it |
+| `~/.local/share/ailocal/runtimes` | `AILOCAL_RUNTIMES` | ailocal | immutable versioned installs; teardown removes intact owned payloads and preserves modified/foreign files. The tested OpenCode is in `opencode/` beside it, and Splash and its draft model are in `splash/` and `splash-draft/` |
 
 An override of the policy root must move policy and nothing else. Authored policy and generated client config share a directory and must never share a resolver.
 

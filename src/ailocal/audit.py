@@ -76,6 +76,7 @@ COVERAGE_GAPS = [
     "the running Ollama daemon is identified by /api/version; payload integrity is `ailocal check`'s",
     "the Ollama daemon's linked Go modules are audited at module precision: a finding says the "
     "module is linked in, not that its vulnerable code is reached",
+    "the Python packages bundled with Splash; only its own advisories are read",
     "model weights, MCP packages and AI clients other than OpenCode: no advisory source is queried",
     "each running image's interpreter is recorded under `interpreters`, not audited here; "
     "`cadence audit --local` audits it",
@@ -90,7 +91,7 @@ class Unavailable(Exception):
 @dataclass
 class Pin:
     name: str
-    kind: str            # "image", "go", "npm"
+    kind: str            # "image", "go", "npm", "release"
     version: str         # "" when the declaration names no orderable version
     declared_in: str
     spec: str = ""
@@ -338,7 +339,10 @@ def pins(probe: Callable[[], dict] = running) -> list[Pin]:
         out += [Pin(mod, "go", ver, where, spec=f"{mod}@v{ver}", registry=False)
                 for mod, ver in deps]
 
-    from . import opencode
+    from . import opencode, splash
+    release = splash.spec()
+    out.append(Pin("splash", "release", release["version"], "deploy/splash/runtime.toml",
+                   spec=release["url"].rpartition("/")[2], github="incoai/splash"))
     out.append(Pin("@opencode/cli", "npm", opencode.VERSION, "opencode.VERSION",
                    spec=f"@opencode/cli@{opencode.VERSION}"))
 

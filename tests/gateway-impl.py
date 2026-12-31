@@ -33,7 +33,7 @@ spec.loader.exec_module(mod)
 """
 failed = {}
 for hook in ("reasoning_router", "reasoning_loop_guard", "startup", "repeat_notice", "tool_repair",
-             "tool_gateway", "capability_registry", "request_guard"):
+             "tool_gateway", "capability_registry", "request_guard", "model_room"):
     r = subprocess.run([sys.executable, "-I", "-c", _LOADER, HOOKS, hook],
                        capture_output=True, text=True, timeout=60, cwd="/")
     if r.returncode:

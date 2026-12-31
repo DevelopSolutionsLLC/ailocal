@@ -72,6 +72,7 @@ def _check(argv: list[str]) -> int:
     runtime = [S.check_docker(), S.check_container(), S.check_config_mount(), S.check_litellm_version(),
                S.check_proxy_health(), S.check_ollama(), S.check_managed_ollama_runtime(),
                S.check_models_present(backends)]
+    runtime += S.check_splash()
     if P.ollama_patch_selection():
         runtime.append(S.check_selected_ollama_runtime())
     runtime += S.check_aliases(token, aliases)

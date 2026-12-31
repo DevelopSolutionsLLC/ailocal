@@ -275,3 +275,17 @@ Accepted 2026-12-30 (#265).
 **Rejected.** LiteLLM discovery in OpenCode: it lists all 18 aliases and reports the input limit as the window. Raw model tags as aliases: every client would need a new setting after each profile change.
 
 **Revisit if** OpenCode reports an unresolved default model as an error; check the order again at each version change.
+
+## 028 Splash can serve the large models of a large Mac
+
+Accepted 2026-12-31 (#275).
+
+**Context.** On a 128 GB M5 Max, Splash 1.9.3 took 8 to 12 minutes for a set of five OpenCode jobs with the stock Qwen4 35B, against 14 to 23 on Ollama with the same weights. It read a long prompt at 8,182 tokens/s against 1,890, and both engines recalled every planted code up to 366K tokens (2026-12-30). On a 64 GB M3 Max the first word after 98,978 tokens came in 60 seconds against 117 (2026-12-31).
+
+**Decision.** A role may name `engine = "splash"`. Ollama stays the owner of every model file and serves all other roles; clients and aliases do not change. The engine is off in every shipped profile.
+
+**Consequences.** Two engines share one GPU and one memory, and neither gives way to the other, so the operator states a limit and a reserve. `primary` and `cyber` have a server each and take turns: a switch waits for the answer in progress, frees one model and loads the other in 2 to 5 seconds. The repeat notice does not cover it. Its bundled Python packages are not in the audit, only its own advisories.
+
+**Rejected.** Replacing Ollama: Splash does not serve autocomplete or embeddings. Both models in memory at once: 12% of a 64 GB Mac stayed free, and two servers that work at once slow each other down. llama-swap before the servers: it stops and starts the process, and a start took 39 seconds on an M3 Max. Falling back to Ollama when Splash fails: the user would not learn that the fast engine is off.
+
+**Revisit if** Ollama reaches a similar speed with this model, or Splash releases a change that the pinned version needs for safety.
