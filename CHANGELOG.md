@@ -2,6 +2,12 @@
 
 Release policy and the meaning of each bump: [docs/maintenance.md](docs/maintenance.md#releasing).
 
+## v0.22.1 (2026-12-31, patch) — A Qwen4 model may wait for a job again
+
+### Fixed
+
+- The notice of 0.22.0 made a Qwen4 model stop waiting for a job that was still running, or stop before a check had run as often as the user asked (#278). On a 32 GB M2 Pro a wait finished in 2 of 15 tries through the proxy against 15 of 15 without the notice. It now starts at the 20th equal run, not the second, and tells the model to keep calling when the result says that work is still running. Shorter waits reach the model unchanged. Sent to Ollama as the proxy now writes them, the four recorded loops went on in 1 of 16 tries. A longer wait can still end early: one of 25 equal polls finished in 2 of 5 tries, against 4 of 5 without the notice.
+
 ## v0.22.0 (2026-12-31, minor) — A Qwen4 model is told when it repeats itself
 
 ### Added

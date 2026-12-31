@@ -359,17 +359,29 @@ reasoning_loop_guard:
 #   as the client sends it                       39/48 (7/16 at the first repeat,
 #                                                32/32 four and twelve steps on)
 #   first and last run, marked with the count     4/48 (2/16 and 2/32)
+#   the same from run 8 on, wording of #278       3/48
+#   the same from run 20 on, first notice only    1/16
 #   one loop, a notice on every repeat, all sent  0/6 after two runs, 6/6 after 3,
 #                                                5 and 8: once ignored, it stays so
 #   min_p 0.01 instead                            4/6 after two runs, 6/6 after 5
-# In 132 recorded OpenCode sessions the rule marks these four and one more, where
-# a refused edit was sent again. With the notice the next step was a final answer
-# in 24 of 48; whether the task was then complete is not in these numbers.
+# With the first notice the next step was a final answer in 24 of 48; whether the
+# task was then complete is not in these numbers.
 #
-# LIMITS A repeat that says something new each time, thinking included, is marked
-# but stays in the request, the arrangement above that was ignored. A poll whose
-# result does not change is marked too; nothing is blocked. Loops with thinking
-# on, and at other quantizations, are not measured.
+# The first version marked the second run and told the model to stop (#278). Same
+# day, Mac and model; a job that reports "rendering" N times, and a check that
+# the user wants N times. Finished:
+#   wait, N = 3, 6 and 10    no notice 15/15   marked from run 2 on   2/15
+#   check, N = 5             no notice   5/5   marked from run 2 on    1/5
+#   wait, N = 12             marked from run 8 on                      4/5
+#   wait, N = 25             no notice   4/5   marked from run 20 on   2/5
+# "From run 2 on" went through the proxy; the rest went to Ollama as this hook
+# writes it.
+#
+# LIMITS A wait of 20 or more equal polls can still end early: all three failures
+# came at or after the first notice, and two of them blamed the service. A
+# repeat that says something new each time, thinking included, is marked but
+# stays in the request, the arrangement above that was ignored. Nothing is
+# blocked. Loops with thinking on, and at other quantizations, are not measured.
 #
 # RETIRE when a captured loop no longer repeats with the notice removed.
 repeat_notice:

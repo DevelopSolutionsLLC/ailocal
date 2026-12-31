@@ -125,6 +125,8 @@ try:
 
     # #272: a repeated call with an unchanged result is marked, nothing else is.
     cleared = load_module("repeat_notice", f"{HOOKS}/repeat_notice.py").CLEARED
+    # The first import patched LiteLLM; its globals hold the threshold in use.
+    notice = litellm.OllamaChatConfig.transform_request.__globals__
 
     def results(*steps, model="qwen4:35b-calibrated", said=(), split=False):
         """Send steps: (call, result) pairs, a user text or a message.
@@ -152,11 +154,15 @@ try:
         return [int(m[1]) if m else 0 for m in marks]
 
     test, edit, same = [("test", "1 failed")], [("edit", "ok")], [("ls", "a"), ("pwd", "/")]
+    # #278: a wait or a requested number of runs goes out as it is.
+    patience = counts(*[test] * 19), counts(*[test] * 20)
+    patient = patience == ([0] * 19, [0, 20]) and "work is still running" in notice["NOTICE"]
+    notice["MIN_RUNS"] = 2      # The cases below are about what counts as a repeat.
     got = {"repeat": counts(test, test, test), "cycle of two": counts(test, edit, test, edit, test),
            "edit between": counts(test, edit, test), "result changed": counts(test, [("test", "ok")]),
            "user message between": counts(test, "again", test), "parallel calls": counts(same, same),
            "half of a parallel step": counts(same, same[:1]), "other backend": counts(test, test, model="gemma4:26b"),
-           "new text": counts(test, test, test, said={1: "why?"}), "said before": counts(test, test, test, said={0: "x", 1: "x"}),
+           "a second loop": counts(test, test, test, edit, edit), "new text": counts(test, test, test, said={1: "why?"}), "said before": counts(test, test, test, said={0: "x", 1: "x"}),
            "cleared by the client": counts(*[[("poll", cleared)]] * 3),
            "interrupted call": counts([("test", None)], "again", test, test)}
     looped, after = results(test, test, test), results(test, test, test, edit, test)
@@ -167,14 +173,15 @@ try:
     answered = [m["tool_call_id"] for m in split if m["role"] == "tool" and m.get("tool_name") == "run"]
     check(got == {"repeat": [0, 3], "cycle of two": [0, 0, 0, 2], "edit between": [0, 0, 0], "result changed": [0, 0],
                   "user message between": [0, 0], "parallel calls": [0, 0, 0, 2], "half of a parallel step": [0, 0, 0],
-                  "other backend": [0, 0], "new text": [0, 2, 3], "said before": [0, 3], "cleared by the client": [0, 0, 0],
+                  "other backend": [0, 0], "a second loop": [0, 3, 0, 2], "new text": [0, 2, 3], "said before": [0, 3], "cleared by the client": [0, 0, 0],
                   "interrupted call": [0, 2]}
-          and len(looped) == 5 and looped[:3] == results(test) and after[:5] == looped and len(after) == 9
+          and patient and len(looped) == 5 and looped[:3] == results(test) and after[:5] == looped and len(after) == 9
           and called == answered == ["call_0_0", "call_0_1", "call_2_0", "call_2_1"]
           and remarks == ["", remark["content"], remark["content"], ""],
-          "a Qwen4 backend gets equal tool steps as the first and the last run, marked with the count, and loses no text "
-          "or result; new work, a changed result or a user message resets it; a later turn sends the same bytes first (#272)",
-          f"{got} {after} {called} {answered} {remarks}")
+          "a Qwen4 backend gets many equal tool steps as the first and the last run, marked with the count, fewer than 20 as they are "
+          "(#278), and loses no text or result; new work, a changed result or a user message resets it; a later turn sends "
+          "the same bytes first (#272)",
+          f"{patience} {got} {after} {called} {answered} {remarks}")
 finally:
     server.shutdown()
     server.server_close()
