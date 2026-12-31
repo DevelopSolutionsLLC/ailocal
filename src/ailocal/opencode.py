@@ -20,10 +20,10 @@ from . import policy
 from .remote import client_environment, gateway_origin, validate_key
 
 # Isolation depends on the CLI passing project=false to ConfigDiscovery.
-# https://github.com/anomalyco/opencode/blob/v2.6.1/packages/cli/src/server-process.ts
-VERSION = "2.6.1"
+# https://github.com/anomalyco/opencode/blob/v2.6.7/packages/cli/src/server-process.ts
+VERSION = "2.6.7"
 ARCHIVE_URL = f"https://github.com/anomalyco/opencode/releases/download/v{VERSION}/opencode-darwin-arm64.zip"
-ARCHIVE_SHA256 = "9e7a7088b10584442031523d6881a105f9b8cf290ff2dab3bb1f28ee1876c7b9"
+ARCHIVE_SHA256 = "d9e33dc8611784f98bfdf290a43fa3cd08c6c3da81e241bea583fe09c728ce51"
 PACKAGE = "@opencode/ai/providers/openai-compatible"
 #: OpenCode starts on its newest model when it cannot resolve the default one.
 NEWEST = "2099-12-31"
