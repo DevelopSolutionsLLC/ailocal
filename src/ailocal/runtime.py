@@ -255,7 +255,7 @@ def _state(cap: dict, loaded: dict, now: datetime) -> tuple[str, str]:
     """Return persistent | loaded | idle; a far-future expiry is pinned."""
     if cap.get("engine") == "splash":
         from . import splash
-        return ("Splash, ready", GREEN) if splash.ready() else ("Splash, not answering", RED)
+        return f"Splash, {(now_is := splash.state())}", GREEN if now_is == "ready" else RED
     m = _find(loaded, cap["backend"])
     if not m:
         return "idle", YELLOW

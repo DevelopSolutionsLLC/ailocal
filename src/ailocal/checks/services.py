@@ -342,13 +342,15 @@ def check_splash() -> list[CheckResult]:
         return [CheckResult("splash", FAIL, "this Mac cannot run the profile's Splash roles", problem)]
     if not splash.verify():
         return [CheckResult("splash", FAIL, "the Splash runtime is absent or modified", remediation="ailocal install")]
-    if not splash.ready():
-        return [CheckResult("splash", FAIL, "Splash is not answering", remediation="ailocal start")]
+    if (state := splash.state()) == "not ready":
+        return [CheckResult("splash", WARN, "Splash runs but is not ready: memory is short or its engine is recovering")]
+    if state != "ready":
+        return [CheckResult("splash", FAIL, f"Splash is {state}", remediation="ailocal start")]
     status, _ = primitives.fetch(f"{splash.URL}/v1/models", direct=True)
     if status != 401:
         return [CheckResult("splash", FAIL, f"Splash answered {status} to a request without a key")]
     return [CheckResult("splash", PASS, f"Splash {splash.spec()['version']} serves {', '.join(splash.roles())}, "
-                        "verified, and refuses a request without its key")]
+                        "is intact, accepts its key and refuses a request without it")]
 
 
 def check_models_present(required: list[str]) -> CheckResult:

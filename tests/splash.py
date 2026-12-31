@@ -47,7 +47,7 @@ class Splash(unittest.TestCase):
             mock.start()
             self.addCleanup(mock.stop)
 
-    def test_one_server_holds_one_model(self):
+    def test_a_profile_or_a_mac_that_cannot_serve_is_refused(self):
         self.assertIsNone(refusal(profile()))
         self.assertIsNone(refusal({"primary": role(engine="ollama"), "splash": {"left": "over"}}))
         for data, words in (
@@ -57,9 +57,19 @@ class Splash(unittest.TestCase):
                 (profile(splash=None), "[splash] needs"),
                 (profile(splash={**SECTION, "max_memory": 1}), "[splash] needs"),
                 (profile(splash={**SECTION, "draft": {"repository": "o/d", "revision": "main"}}), "40-character"),
-                (profile(splash={**SECTION, "reserve_gb": True}), "positive integer"),
-                (profile(splash={**SECTION, "idle_release": "10"}), "idle_release")):
+                (profile(splash={**SECTION, "reserve_gb": True}), "positive integer")):
             self.assertIn(words, refusal(data) or "accepted", data)
+
+        chip = {"machdep.cpu.brand_string": "Apple M5 Max"}
+        self.patched(patch.object(splash, "settings", return_value=SECTION),
+                     patch.object(splash.platform, "machine", return_value="arm64"),
+                     patch.object(splash, "command_output", side_effect=lambda *a, **k: chip[a[-1]]))
+        self.assertIsNone(splash.host_problem(128, "0"))
+        self.assertIn("= 122 GB; this Mac has 121 GB", splash.host_problem(121, "0"))
+        for limit, words in (("120000", "is 120000"), ("", "is unreadable")):
+            self.assertIn(words, splash.host_problem(128, limit))
+        chip["machdep.cpu.brand_string"] = "Apple M2 Max"
+        self.assertIn("M3 or newer", splash.host_problem(128, "0"))
 
     def test_the_proxy_sends_limits_sampling_and_no_unasked_thinking(self):
         def params(info):
@@ -76,17 +86,6 @@ class Splash(unittest.TestCase):
         self.assertFalse({"num_ctx", "num_predict", "keep_alive", "think"} & (set(think) | set(plain)))
         template = (policy.data_root() / "deploy/litellm/config.template.yaml").read_text()
         self.assertIn("      - custom_openai\n    search_tool_name", template, "a missing provider loses web search")
-
-    def test_a_setup_that_cannot_fit_is_refused(self):
-        chip = {"machdep.cpu.brand_string": "Apple M5 Max"}
-        self.patched(patch.object(splash, "settings", return_value=SECTION),
-                     patch.object(splash.platform, "machine", return_value="arm64"),
-                     patch.object(splash, "command_output", side_effect=lambda *a, **k: chip[a[-1]]))
-        self.assertIsNone(splash.host_problem(128, "0"))
-        self.assertIn("= 122 GB; this Mac has 121 GB", splash.host_problem(121, "0"))
-        self.assertIn("wired_limit", splash.host_problem(128, "120000"))
-        chip["machdep.cpu.brand_string"] = "Apple M2 Max"
-        self.assertIn("M3 or newer", splash.host_problem(128, "0"))
 
     def test_weights_are_links_to_the_pinned_blobs(self):
         blobs, digest = self.box / "store/blobs", "c" * 64
@@ -117,14 +116,20 @@ class Splash(unittest.TestCase):
                      patch.object(splash, "settings", return_value=SECTION),
                      patch.object(splash, "host_problem", return_value=None),
                      patch.object(install, "LA_DIR", self.box / "agents"))
-        root = splash.runtime_dir()
-        root.mkdir(parents=True)
-        (root / "engine").write_text("binary")
-        (root / "receipt.json").write_text(json.dumps(
-            {"owner": "ailocal", "sha256": splash.spec()["sha256"], "files": splash._inventory(root)}))
+        def runtime(name, sha256):
+            root = self.box / "runtimes" / name
+            (root / "__pycache__").mkdir(parents=True)
+            (root / "__pycache__/engine.pyc").write_text("cached code")
+            (root / "receipt.json").write_text(json.dumps(
+                {"owner": "ailocal", "sha256": sha256, "files": splash._inventory(root)}))
+            return root / "__pycache__/engine.pyc"
+        pin, old, changed = splash.spec(), runtime("0.9", "d" * 64), runtime("0.8", "e" * 64)
+        cached = runtime(pin["version"], pin["sha256"])
         intact = splash.verify()
-        (root / "engine").write_text("other")
-        self.assertEqual((intact, splash.verify()), (True, False))
+        cached.write_text("other")
+        changed.write_text("other")
+        self.assertEqual((intact, splash.verify()), (True, False), "Python runs the cached files of the archive")
+        self.assertEqual((splash._prune(splash.runtime_dir()), old.exists()), ([changed.parent.parent], False))
         with patch.object(splash, "roles", return_value={"primary": role()}), \
                 patch.object(install, "_write_agent") as written, self.assertRaisesRegex(splash.SplashError, "ailocal install"):
             splash.start()
@@ -144,6 +149,40 @@ class Splash(unittest.TestCase):
                                   capture_output=True, text=True, env={})
         self.assertEqual(run(f"LITELLM_MASTER_KEY=x\n{splash.KEY}=abc\n").stdout, "abc\n")
         self.assertEqual(run("LITELLM_MASTER_KEY=x\n").returncode, 78)
+
+    def test_a_live_server_is_kept_and_one_that_cannot_run_goes(self):
+        links = self.box / "state/weights"
+        self.patched(patch.object(splash, "_data", return_value=self.box / "state"),
+                     patch.object(splash, "_runtimes", return_value=self.box / "runtimes"),
+                     patch.object(splash, "settings", return_value=SECTION),
+                     patch.object(splash, "roles", return_value={"primary": role()}),
+                     patch.object(splash, "host_problem", return_value=None),
+                     patch.object(splash, "verify", return_value=True),
+                     patch.object(splash, "command", side_effect=lambda: links.mkdir(parents=True, exist_ok=True) or ["serve"]),
+                     patch.object(splash, "wait_until", side_effect=lambda met, *_: met()),
+                     patch.object(install, "LA_DIR", self.box / "agents"))
+        (draft := splash._draft_dir()).mkdir(parents=True)
+        (draft / "model.safetensors").write_text("")
+
+        def start(runs, answers, key=200, health=200):
+            """Return whether it launched, the error and whether links stay."""
+            def fetch(url, headers=None, **_):
+                if not answers:
+                    raise splash.Unreachable("refused")
+                return (health if url.endswith("/ready") else key), b""
+            with patch.object(splash, "http_fetch", side_effect=fetch), patch.object(install, "_write_agent") as written, \
+                    patch.object(install, "agent_runs", return_value=runs), contextlib.redirect_stdout(io.StringIO()):
+                try:
+                    splash.start()
+                except splash.SplashError as error:
+                    return written.called, str(error).split(";")[0].split(":")[0], links.exists()
+            return written.called, None, links.exists()
+        self.assertEqual(start(True, True), (False, None, True))
+        self.assertEqual(start(True, True, health=503), (False, "Splash runs but is not ready", True),
+                         "a restart would end the requests of a server that is short of memory")
+        self.assertEqual(start(True, True, key=401), (True, "Splash is answering 401 to its own key", False))
+        self.assertEqual(start(False, False), (True, "Splash is not answering", False), "launchd would retry for ever")
+
 
 
 if __name__ == "__main__":

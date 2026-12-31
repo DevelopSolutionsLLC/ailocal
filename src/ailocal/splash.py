@@ -9,9 +9,9 @@ from __future__ import annotations
 import json
 import os
 import platform
+import re
 import shutil
 import tarfile
-import time
 import tomllib
 import urllib.request
 from pathlib import Path
@@ -80,39 +80,55 @@ def _draft_dir() -> Path:
 def host_problem(ram_gb: float | None = None, wired_limit_mb: str | None = None) -> str | None:
     """Return why this Mac cannot run the profile's Splash roles, or None."""
     chip = command_output("/usr/sbin/sysctl", "-n", "machdep.cpu.brand_string")
-    if platform.machine() != "arm64" or chip.startswith(("Apple M1", "Apple M2")):
+    if platform.machine() != "arm64" or re.match(r"Apple M[12]\b", chip):
         return f"Splash needs an Apple M3 or newer; this Mac has {chip or platform.machine()}"
     if ram_gb is None:
         ram_gb = int(command_output("/usr/sbin/sysctl", "-n", "hw.memsize") or 0) / 1024 ** 3
     own = settings()
     need = own["max_memory_gb"] + own["reserve_gb"] + SYSTEM_GB
     if need > ram_gb:
-        return (f"splash.max_memory_gb {own['max_memory_gb']} + splash.reserve_gb {own['reserve_gb']} + "
-                f"{SYSTEM_GB} GB for macOS and Docker = {need} GB; this Mac has {ram_gb:.0f} GB")
+        return (f"splash.max_memory_gb {own['max_memory_gb']} + splash.reserve_gb {own['reserve_gb']} (renders and "
+                f"Ollama models loaded beside Splash) + {SYSTEM_GB} GB for macOS and Docker = {need} GB; "
+                f"this Mac has {ram_gb:.0f} GB")
     if wired_limit_mb is None:
         wired_limit_mb = command_output("/usr/sbin/sysctl", "-n", "iogpu.wired_limit_mb")
-    if wired_limit_mb not in ("", "0"):
-        return (f"iogpu.wired_limit_mb is {wired_limit_mb}, so models may take the memory macOS needs; "
+    if wired_limit_mb != "0":
+        return (f"iogpu.wired_limit_mb is {wired_limit_mb or 'unreadable'}, so models may take the memory macOS needs; "
                 "set it back to 0")
     return None
 
 
 def _inventory(root: Path) -> dict[str, str]:
-    """Hash every file; a link counts by its target. Python's caches do not."""
+    """Hash every file; a link counts by its target."""
     return {str(p.relative_to(root)): f"-> {os.readlink(p)}" if p.is_symlink() else sha256_file(p)
             for p in sorted(root.rglob("*"))
-            if (p.is_symlink() or p.is_file()) and p.name != "receipt.json" and "__pycache__" not in p.parts}
+            if (p.is_symlink() or p.is_file()) and p != root / "receipt.json"}
+
+
+def _intact(root: Path) -> str | None:
+    """Return the archive checksum of an unmodified runtime, or None.
+
+    It finds damage, not a change by someone who also rewrites the receipt.
+    """
+    try:
+        receipt = json.loads((root / "receipt.json").read_text())
+        return receipt["sha256"] if receipt["owner"] == "ailocal" and receipt["files"] == _inventory(root) else None
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
 
 
 def verify() -> bool:
     """Return whether the installed runtime is the pinned one, unmodified."""
-    root = runtime_dir()
-    try:
-        receipt = json.loads((root / "receipt.json").read_text())
-        return (receipt["owner"] == "ailocal" and receipt["sha256"] == spec()["sha256"]
-                and receipt["files"] == _inventory(root))
-    except (OSError, ValueError, KeyError, TypeError):
-        return False
+    return _intact(runtime_dir()) == spec()["sha256"]
+
+
+def _prune(keep: Path | None = None) -> list[Path]:
+    """Remove intact runtimes other than `keep`; return the modified ones."""
+    others = [p for p in _runtimes().iterdir() if p != keep] if _runtimes().is_dir() else []
+    for path in others:
+        if _intact(path):
+            shutil.rmtree(path)
+    return [path for path in others if path.exists()]
 
 
 def _install_runtime() -> None:
@@ -199,15 +215,27 @@ def command() -> list[str]:
             # Without it the model ended 8 of 31 checks inside its thinking.
             "--strict-thinking", "auto",
             "--max-context", str(max(role["total_context"] for role in served.values())),
-            "--max-memory", f"{own['max_memory_gb']}G", "--idle-release", str(own.get("idle_release", "10m"))]
+            "--max-memory", f"{own['max_memory_gb']}G"]
 
 
-def ready() -> bool:
-    """Return whether the server answers, which means the model is loaded."""
+def state() -> str:
+    """Return "ready", or what the server does instead.
+
+    "not ready" is a live server that is short of memory or recovering; a
+    restart would end its requests and load the model again.
+    """
     try:
-        return http_fetch(f"{URL}/ready", timeout=2, direct=True)[0] == 200
+        status, _ = http_fetch(f"{URL}/v1/models", timeout=5, direct=True,
+                               headers={"Authorization": f"Bearer {environment.value(KEY)}"})
+        if status != 200:
+            return f"answering {status} to its own key"
+        return "ready" if http_fetch(f"{URL}/ready", timeout=5, direct=True)[0] == 200 else "not ready"
     except Unreachable:
-        return False
+        return "not answering"
+
+
+def _alive() -> bool:
+    return state() in ("ready", "not ready")
 
 
 def install() -> None:
@@ -223,46 +251,57 @@ def install() -> None:
 
 
 def stop() -> bool:
-    """Stop and unregister the server; return whether there was one."""
+    """Unregister the server and drop its links; return whether there was one.
+
+    A link that stays would hold the weights after `ollama rm`.
+    """
     from . import install as services
     path = services.LA_DIR / f"{LABEL}.plist"
-    if not path.exists():
-        return False
-    services._bootout(LABEL)
-    path.unlink()
-    return True
+    existed = path.exists()
+    if existed:
+        services._bootout(LABEL)
+        path.unlink()
+    shutil.rmtree(_data() / "weights", ignore_errors=True)
+    return existed
 
 
 def start() -> None:
-    """Run the server the profile asks for, or remove one it no longer names."""
+    """Run the server the profile asks for, or remove one it no longer names.
+
+    A server that cannot run is unregistered, or launchd would retry for ever.
+    """
     if not roles():
         if stop():
             ok("Splash stopped: no role of the profile uses it")
         return
     from . import install as services
-    if problem := host_problem():
-        raise SplashError(problem)
-    if not verify() or not (_draft_dir() / "model.safetensors").is_file():
-        raise SplashError("Splash is not installed for this profile; run ailocal install")
-    argv = command()
-    if not (services.agent_runs(LABEL, argv) and ready()):
-        services._write_agent(LABEL, argv, keep_alive=True, env={
-            "SPLASH_DATA_DIR": str(_data() / "data"), "HF_HUB_OFFLINE": "1"}, cwd=runtime_dir())
-        began = time.monotonic()
-        if not wait_until(ready, 120, 1):
-            raise SplashError(f"Splash did not become ready in {time.monotonic() - began:.0f} s; "
-                              f"see {services.LOG_DIR / f'{LABEL}.err.log'}")
+    try:
+        if problem := host_problem():
+            raise SplashError(problem)
+        if not verify() or not (_draft_dir() / "model.safetensors").is_file():
+            raise SplashError("Splash is not installed for this profile; run ailocal install")
+        argv = command()
+        # A server that another start has just launched gets time to answer.
+        if not (services.agent_runs(LABEL, argv) and wait_until(_alive, 30, 1)):
+            services._write_agent(LABEL, argv, keep_alive=True, env={"SPLASH_DATA_DIR": str(_data() / "data")},
+                                  cwd=runtime_dir())
+            wait_until(lambda: state() == "ready", 120, 1)
+        if not _alive():
+            raise SplashError(f"Splash is {state()}; see {services.LOG_DIR / f'{LABEL}.err.log'}")
+    except (OSError, ValueError, SplashError):
+        stop()
+        raise
+    if state() != "ready":
+        raise SplashError("Splash runs but is not ready: memory is short or its engine is recovering")
+    _prune(runtime_dir())
     ok(f"Splash serves {', '.join('ailocal-' + name for name in roles())}")
 
 
 def remove() -> None:
-    """Remove the agent, the links, the draft and an intact runtime."""
+    """Remove the agent, the links, the draft and every intact runtime."""
     stop()
     shutil.rmtree(_data(), ignore_errors=True)
-    if verify():
-        shutil.rmtree(runtime_dir())
-    kept = list(_runtimes().iterdir()) if _runtimes().is_dir() else []
-    for path in kept:
-        warn(f"kept a modified or older Splash runtime; delete it yourself if you do not use it: {path}")
+    for path in (kept := _prune()):
+        warn(f"kept a modified Splash runtime; delete it yourself if you do not use it: {path}")
     if _runtimes().is_dir() and not kept:
         _runtimes().rmdir()
