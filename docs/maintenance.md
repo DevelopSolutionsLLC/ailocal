@@ -86,7 +86,7 @@ The rule for every chat backend a profile selects.
 | | GGUF Q4_K_M | MLX nvfp4 |
 |---|---|---|
 | Read 40.7K tokens | 922 tok/s | 1,292 tok/s |
-| Write, thinking off | 53 tok/s | 80 tok/s |
+| Write prose after that prompt, thinking off | 53 tok/s | 80 tok/s |
 | Return to that conversation after an unload | 52.7 s | 4.2 s |
 | Small coding tasks, temperature 0 | 11/12 | 11/12 |
 | Single tool calls, thinking high, 6 rounds of 24 | 144/144 | 143/144 |
@@ -96,17 +96,19 @@ The rule for every chat backend a profile selects.
 | Codes recalled 102K tokens deep, thinking off, 2 conversations | 10/10 | 9/10 |
 | Codes recalled 224K tokens deep, thinking off, 2 conversations | 22/22 | 17/22 |
 
-The MLX build fails the recall part of the rule: with one code planted per 20K tokens and each asked for by number, it returned another code of the same conversation. An easier test missed this, because it asked for one code per step, from three steps back, and scored 11 of 11. With thinking high, one conversation gave 29 of 32 over four depths from 102K to 224K tokens, and confused the same code at each of the last three. The build reused 101,790 of 101,795 tokens after a rewind, and read a fresh 220,509-token prompt in 239 s without the crash in [ollama#20594](https://github.com/ollama/ollama/issues/20594). It held 38 GB at that depth. Claude Code, Codex and OpenCode each completed a three-turn session with tool calls, recall and an image. The rounds repeat eight requests and mostly returned the same answers, so they are not independent samples. With thinking off both builds sometimes answered from invention instead of calling the tool. Repository-scale accuracy is unmeasured. `draft_num_predict` from 1 to 8 changes nothing on the MLX runner.
+The MLX build fails the recall part of the rule: with one code planted per 20K tokens and each asked for by number, it returned another code of the same conversation. An easier test missed this, because it asked for one code per step, from three steps back, and scored 11 of 11. With thinking high, one conversation gave 29 of 32 over four depths from 102K to 224K tokens, and confused the same code at each of the last three. The build reused 101,790 of 101,795 tokens after a rewind, and read a fresh 220,509-token prompt in 239 s without the crash in [ollama#20594](https://github.com/ollama/ollama/issues/20594). It held 38 GB at that depth. Claude Code, Codex and OpenCode each completed a three-turn session with tool calls, recall and an image. The rounds repeat eight requests and mostly returned the same answers, so they are not independent samples. With thinking off both builds sometimes answered from invention instead of calling the tool. Repository-scale accuracy is unmeasured. `draft_num_predict` from 1 to 8 changes nothing on the MLX runner. The GGUF rows ran without its draft layer. With depth 4, which the profiles set, the same test wrote 56 tokens/s against 54 without it. Code from a short prompt gained more: the calibrated GGUF wrote 110 against 58, three runs each.
 
 [REAL 2026-12-30, 128 GB M5 Max, Ollama 0.40.25, 393,216-token window] The mxfp8 build of the same originals does not replace the GGUF there either:
 
 | | GGUF Q4_K_M | MLX mxfp8 |
 |---|---|---|
 | Read a long prompt | 1,890 tok/s | 2,875 tok/s |
-| Write, thinking off | 76 tok/s | 83 tok/s |
+| Write prose after a 41K-token prompt, thinking off | 76 tok/s | 83 tok/s |
 | Return to a conversation after an unload | 26.0 s | 17.1 s |
 | Codes recalled 224K tokens deep, thinking off, 2 conversations | 22/22 | 19/22 |
 | Codes recalled 366K tokens deep, thinking off, 2 conversations | 36/36 | 29/36 |
+
+The GGUF rows ran without its draft layer; with depth 4 the write row gave 76 tokens/s against 78 without it (one run each, 2026-12-31).
 
 With `OLLAMA_NUM_PARALLEL` above 1, concurrent Qwen4 requests on the MLX runner can read each other's context ([ollama#20402](https://github.com/ollama/ollama/issues/20402)).
 
@@ -114,7 +116,7 @@ With `OLLAMA_NUM_PARALLEL` above 1, concurrent Qwen4 requests on the MLX runner 
 
 [REAL 2026-12-30, 32 GB M2 Pro, Ollama 0.40.26, the same tasks, one run each] No MLX build of Qwen3.5 9B replaces `qwen3.5:9b-calibrated-mtp`, which scored 11/12 on coding: `9b-mtp-nvfp4` scored 7/12, `9b-mlx` 8/12, and `9b-mxfp8` 10/12 while reading 25% slower.
 
-[REAL 2026-12-30, the same M2 Pro, one run each] `gemma4:26b` does not replace it either. On five repository tasks through OpenCode it passed 17 of 31 hidden tests against 15, with opposite strengths: it ended one task after reading the files without an edit. It wrote 33 tokens/s against 18 and scored 12/12 against 11/12 on the small coding tasks. It answered 4 of 7 recall questions in a conversation grown to 142K tokens, and a rewind to 102K tokens read the whole prompt again in 437 s.
+[REAL 2026-12-30, the same M2 Pro, one run each] `gemma4:26b` does not replace it either. On five repository tasks through OpenCode it passed 17 of 31 hidden tests against 15, with opposite strengths: it ended one task after reading the files without an edit. It wrote 33 tokens/s against 18 (the 9B ran without its draft layer; at its profile's depth of 3 it wrote 27 to 34 in another test) and scored 12/12 against 11/12 on the small coding tasks. It answered 4 of 7 recall questions in a conversation grown to 142K tokens, and a rewind to 102K tokens read the whole prompt again in 437 s.
 
 ### Inline completion
 

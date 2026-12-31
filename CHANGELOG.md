@@ -6,7 +6,7 @@ Release policy and the meaning of each bump: [docs/maintenance.md](docs/maintena
 
 ### Added
 
-- A profile can build an MLX model on the Mac from pinned original weights: `source` takes `repository`, `revision`, `quantize`, `renderer` and `parser` (#269). On a 64 GB M3 Max, Qwen4 35B built this way writes 80 tokens/s against 53 for the GGUF and returns to an unloaded conversation in 4 s against 53 s, but it recalled 17 of 22 facts 224K tokens deep against 22 of 22. Shipped profiles still select the GGUF, which recalls more and needs no 114 GB download. The installer stops before downloading when the disk cannot hold the originals and the result, and keeps checked originals after a failed import.
+- A profile can build an MLX model on the Mac from pinned original weights: `source` takes `repository`, `revision`, `quantize`, `renderer` and `parser` (#269). On a 64 GB M3 Max, Qwen4 35B built this way writes prose after a 41K-token prompt at 80 tokens/s against 53 for the GGUF and returns to an unloaded conversation in 4 s against 53 s, but it recalled 17 of 22 facts 224K tokens deep against 22 of 22. Shipped profiles still select the GGUF, which recalls more and needs no 114 GB download. The installer stops before downloading when the disk cannot hold the originals and the result, and keeps checked originals after a failed import.
 - A profile can pin a model whose GGUF comes in several files: `source` takes `repository`, `revision`, `files`, `renderer` and `parser` (#270).
 
 ### Fixed
