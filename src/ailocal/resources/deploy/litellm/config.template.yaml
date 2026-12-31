@@ -84,7 +84,9 @@ general_settings:
   # autocomplete behind a chat turn, which Ollama can serve side by side.
   #
   # Concurrent requests share one GPU, so each is slower even though total
-  # throughput rises. Revert to 1 if interactive latency regresses.
+  # throughput rises. Revert to 1 if interactive latency regresses. It did
+  # not hold back the master key, the only key a full install has: three requests
+  # were in Splash together (2026-12-31).
   max_parallel_requests: 2
   # background_health_checks are intentionally OFF — they reload every model on an
   # interval and thrash GPU memory. Check health on demand via /health.
@@ -118,6 +120,9 @@ litellm_settings:
     # Asks the other Splash server to free its model before a request goes to
     # one of them (#275). Does nothing on a tier without Splash.
     - /app/config/hooks/model_room.proxy_handler_instance
+    # Caps a client's max_tokens at the role's output limit, which Splash and
+    # llama-server would otherwise not apply (#282).
+    - /app/config/hooks/output_limit.proxy_handler_instance
     # Client compatibility endpoints LiteLLM does not implement. Claude Code
     # derives auxiliary Anthropic-shaped probes from ANTHROPIC_BASE_URL, so they
     # land here: `HEAD /api/hello` 404'd on every startup. Adds a static, unauth'd,

@@ -196,26 +196,28 @@ def _splash_params(role: str, info: dict) -> list[str]:
     `custom_openai` sends chat, Responses and Messages requests alike to chat
     completions. With `openai`, LiteLLM 1.114.2 sent the last two to /responses
     without the role's output limit and presence_penalty.
+
+    No `extra_body`: its values win over the client's, and a client that sends
+    its own replaces the whole block, which turned thinking on (#282).
     """
-    body = {name: info[key] for key, name in (("top_k", "top_k"), ("min_p", "min_p"),
-                                              ("repeat_penalty", "repetition_penalty"))
-            if info.get(key) not in (None, "")}
+    own = {}
     # reasoning_router adds Ollama's `think` when a client sends an effort.
     dropped = ["think"]
     if not info.get("reasoning"):
         dropped += ["thinking", "reasoning_effort"]
-        body["chat_template_kwargs"] = {"enable_thinking": False}
+        own["chat_template_kwargs"] = {"enable_thinking": False}
     return [
         f"      model: custom_openai/{backend_of(info)}",
         f"      api_base: {splash.server_of(role).container_url}",
         f"      api_key: os.environ/{engine_runtime.KEY}",
-        *(f"      {key}: {info[key]}" for key in ("temperature", "top_p", "presence_penalty")
-          if info.get(key) not in (None, "")),
+        *(f"      {name}: {info[key]}" for key, name in (
+            *((same, same) for same in ("temperature", "top_p", "top_k", "min_p", "presence_penalty")),
+            ("repeat_penalty", "repetition_penalty")) if info.get(key) not in (None, "")),
         *([f"      stop: {json.dumps(info['stop'])}"] if info.get("stop") else []),
         f"      max_tokens: {_geom(info)['max_output']}",
         *(['      allowed_openai_params: ["reasoning_effort"]'] if info.get("reasoning") else []),
         f"      additional_drop_params: {json.dumps(dropped)}",
-        f"      extra_body: {json.dumps(body)}",
+        *(f"      {key}: {json.dumps(value)}" for key, value in own.items()),
     ]
 
 
@@ -224,16 +226,15 @@ def _llama_params(info: dict) -> list[str]:
 
     `openai`, because the model_room hook takes `custom_openai` for Splash.
     """
-    body = {key: info[key] for key in ("top_k", "min_p", "repeat_penalty") if info.get(key) not in (None, "")}
     return [
         f"      model: openai/{backend_of(info)}",
         f"      api_base: {completion.CONTAINER_URL}",
         f"      api_key: os.environ/{engine_runtime.KEY}",
-        *(f"      {key}: {info[key]}" for key in ("temperature", "top_p") if info.get(key) not in (None, "")),
+        *(f"      {key}: {info[key]}" for key in ("temperature", "top_p", "top_k", "min_p", "repeat_penalty")
+          if info.get(key) not in (None, "")),
         *([f"      stop: {json.dumps(info['stop'])}"] if info.get("stop") else []),
         f"      max_tokens: {_geom(info)['max_output']}",
         '      additional_drop_params: ["think", "thinking", "reasoning_effort"]',
-        f"      extra_body: {json.dumps(body)}",
     ]
 
 

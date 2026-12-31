@@ -14,6 +14,11 @@ Release policy and the meaning of each bump: [docs/maintenance.md](docs/maintena
 
 - **Breaking:** a role with `engine = "splash"` must name the files of a pinned commit: `source = {"repository", "revision", "files"}`. The form that names an Ollama pull (`"model"`, `"sha256"`) is refused there and works on Ollama as before. ailocal keeps these files in `~/.local/share/ailocal/weights`. A file that Ollama's store has is hard-linked, not downloaded again.
 
+### Fixed
+
+- On Splash a client's `top_k` and `min_p` count again; the role's values replaced them without a word (#282). A client that sent its own `extra_body` to `ailocal-fast` also turned thinking on.
+- A request on Splash or llama-server cannot ask for more output than its role allows (#282). A client's `max_tokens` of 200,000 went through, where Ollama always stopped at the role's limit. A smaller limit still counts, and thinking uses it up first: with 60 tokens `ailocal-primary` answers with thinking only.
+
 ## v0.24.0 (2026-12-31, minor) — Splash can serve the large models
 
 ### Added

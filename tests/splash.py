@@ -87,10 +87,12 @@ class Splash(unittest.TestCase):
         think, plain = params(role(reasoning=True)), params(role())
         self.assertEqual((think["model"], think["max_tokens"], think["presence_penalty"]),
                          ("custom_openai/qwen4:35b-calibrated", "100", "1.5"))
-        self.assertEqual(json.loads(think["extra_body"]), {"top_k": 20, "repetition_penalty": 1.0})
+        self.assertEqual((think["top_k"], think["repetition_penalty"]), ("20", "1.0"))
+        self.assertFalse({"extra_body"} & (set(think) | set(plain)), "it would win over what a client sends")
         self.assertEqual((json.loads(think["allowed_openai_params"]), json.loads(think["additional_drop_params"])),
                          (["reasoning_effort"], ["think"]))
-        self.assertEqual(json.loads(plain["extra_body"])["chat_template_kwargs"], {"enable_thinking": False})
+        self.assertEqual(json.loads(plain["chat_template_kwargs"]), {"enable_thinking": False})
+        self.assertNotIn("chat_template_kwargs", think)
         self.assertLessEqual({"think", "thinking", "reasoning_effort"}, set(json.loads(plain["additional_drop_params"])))
         self.assertFalse({"num_ctx", "num_predict", "keep_alive", "think"} & (set(think) | set(plain)))
         self.assertEqual([params(role(), name)["api_base"].split(":")[-1] for name in ("primary", "fast", "cyber")],
