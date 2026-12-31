@@ -66,7 +66,7 @@ USAGE: dict[str, str] = {
     "docker":   "usage: ailocal docker [check|apply [--yes]|restore]",
     "clients":  "usage: ailocal clients [vscode|codex|claude|opencode|all ...] [--dry-run|--remove]",
     "launch":   "usage: ailocal launch codex|claude|opencode [client arguments]",
-    "mcp":      "usage: ailocal mcp research [--enable-answer]",
+    "mcp":      "usage: ailocal mcp research [--enable-answer] [--enable-images]",
     "key":      "usage: ailocal key set   (reads the key on stdin; never printed)",
     "models":   "usage: ailocal models require TAG [--digest SHA256]",
 }

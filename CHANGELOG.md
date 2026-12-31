@@ -2,6 +2,12 @@
 
 Release policy and the meaning of each bump: [docs/maintenance.md](docs/maintenance.md#releasing).
 
+## v0.23.0 (2026-12-31, minor) — Image search for local programs, within the Brave budget
+
+### Added
+
+- `ailocal mcp research --enable-images` starts the research server with one more tool, `image_search(query, count?)` (#276). It returns, for up to 200 pictures that match the words, the title, the page address, the picture address and the size that Brave reports; it downloads nothing. Each call is one Brave request, counted in the same ledger and refused under the same budget and session cap as `search`. The research sessions of Claude Code, Codex and VS Code start the server without the flag and do not get the tool, so they cannot spend requests on it. Brave's terms allow no lasting copy of its results: the cache serves an answer for 15 minutes and deletes it when it is next read or at the next cache write, and a picture is fetched from its page, under that page's terms.
+
 ## v0.22.1 (2026-12-31, patch) — A Qwen4 model may wait for a job again
 
 ### Fixed

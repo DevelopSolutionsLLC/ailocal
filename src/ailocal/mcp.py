@@ -64,7 +64,7 @@ def claude_launch_environment() -> dict:
     return env
 
 
-def launch_environment(enable_answer: bool = False) -> dict:
+def launch_environment(enable_answer: bool = False, enable_images: bool = False) -> dict:
     endpoint = runtime.proxy_url().rstrip('/')
     parsed = urlsplit(endpoint)
     try:
@@ -87,6 +87,7 @@ def launch_environment(enable_answer: bool = False) -> dict:
                 'LOCAL_RESEARCH_API_KEY': runtime.env_value('LITELLM_MASTER_KEY'),
                 'LOCAL_RESEARCH_STATE': str(policy.state_root() / 'local-research'),
                 'LOCAL_RESEARCH_ENABLE_ANSWER': '1' if enable_answer else '0',
+                'LOCAL_RESEARCH_ENABLE_IMAGES': '1' if enable_images else '0',
                 'LOCAL_RESEARCH_INPUT_CHARS': str(chars),
                 'LOCAL_RESEARCH_OUTPUT_TOKENS': str(min(800, cfg['max_output'])),
                 # The user's Brave allowance per billing period and per session.
@@ -125,9 +126,10 @@ def _exec_server(name: str, env: dict) -> int:
 
 
 def main(argv: list[str]) -> int:
-    if argv and argv[0] == 'research' and all(a == '--enable-answer' for a in argv[1:]):
+    if argv and argv[0] == 'research' and all(a in ('--enable-answer', '--enable-images') for a in argv[1:]):
         try:
-            return _exec_server('local-research', launch_environment('--enable-answer' in argv))
+            return _exec_server('local-research', launch_environment('--enable-answer' in argv,
+                                                                     '--enable-images' in argv))
         except (RuntimeError, policy.ProfileError):
             print('research launch refused; check the active profile, loopback proxy and provisioned runtime',
                   file=sys.stderr)
@@ -146,5 +148,5 @@ def main(argv: list[str]) -> int:
         except (RuntimeError, policy.ProfileError):
             print('agent launch refused; check the active profile and loopback proxy', file=sys.stderr)
             return 1
-    print('usage: ailocal mcp (research [--enable-answer] | agent | agent-policy)', file=sys.stderr)
+    print('usage: ailocal mcp (research [--enable-answer] [--enable-images] | agent | agent-policy)', file=sys.stderr)
     return 2
