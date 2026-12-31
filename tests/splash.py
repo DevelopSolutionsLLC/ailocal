@@ -12,7 +12,8 @@ from ailocal import generation, install, policy, splash
 
 SOURCE = {"repository": "o/r", "revision": "a" * 40, "files": ["m-00001-of-00002.gguf", "m-00002-of-00002.gguf"],
           "renderer": "qwen4", "parser": "qwen4"}
-SECTION = {"draft": {"repository": "o/d", "revision": "b" * 40}, "max_memory_gb": 36, "reserve_gb": 70}
+SECTION = {"draft": {"repository": "o/d", "revision": "b" * 40}, "max_memory_gb": 36, "reserve_gb": 70,
+           "idle_release": "6h"}
 
 
 def role(**more):
@@ -57,7 +58,8 @@ class Splash(unittest.TestCase):
                 (profile(splash=None), "[splash] needs"),
                 (profile(splash={**SECTION, "max_memory": 1}), "[splash] needs"),
                 (profile(splash={**SECTION, "draft": {"repository": "o/d", "revision": "main"}}), "40-character"),
-                (profile(splash={**SECTION, "reserve_gb": True}), "positive integer")):
+                (profile(splash={**SECTION, "reserve_gb": True}), "positive integer"),
+                (profile(splash={**SECTION, "idle_release": "6 hours"}), "idle_release must be")):
             self.assertIn(words, refusal(data) or "accepted", data)
 
         chip = {"machdep.cpu.brand_string": "Apple M5 Max"}

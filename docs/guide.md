@@ -165,7 +165,10 @@ On an M3 or newer with macOS 26.4, the primary can run on Splash, which reads an
 draft = {"repository" = "incoai/Qwen4-35B-A3B-DFlash2", "revision" = "c57d1bbcaafd9d1f76926faeec721d46328d4272"}
 max_memory_gb = 36  # the most Splash takes on the GPU
 reserve_gb = 70     # renders and Ollama models that are loaded at the same time
+idle_release = "6h" # how long the model stays in memory after its last use
 ```
+
+After a change by hand, run `ailocal start`. Splash then starts again with the new values.
 
 To go back, remove the `engine` lines and run `ailocal start`. No shipped profile uses Splash ([architecture](architecture.md#splash)).
 

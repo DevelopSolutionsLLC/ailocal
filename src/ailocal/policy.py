@@ -515,8 +515,8 @@ def _validate_splash(data: dict) -> None:
     need("files" in source or "model" in source and "draft_model" not in source,
          "a role on Splash needs a GGUF source without a draft model of its own")
     section = data.get("splash")
-    need(isinstance(section, dict) and set(section) == {"draft", "max_memory_gb", "reserve_gb"},
-         "[splash] needs exactly draft, max_memory_gb and reserve_gb")
+    need(isinstance(section, dict) and set(section) == {"draft", "max_memory_gb", "reserve_gb", "idle_release"},
+         "[splash] needs exactly draft, max_memory_gb, reserve_gb and idle_release")
     draft = data["splash"]["draft"]
     need(isinstance(draft, dict) and set(draft) == {"repository", "revision"}
          and re.fullmatch(r"[\w.-]+/[\w.-]+", str(draft["repository"]))
@@ -525,6 +525,8 @@ def _validate_splash(data: dict) -> None:
     for name in ("max_memory_gb", "reserve_gb"):
         need(type(data["splash"][name]) is int and data["splash"][name] > 0,
              f"splash.{name} must be a positive integer")
+    need(re.fullmatch(r"off|[1-9]\d*[smh]", str(data["splash"]["idle_release"])),
+         'splash.idle_release must be "off" or a duration such as "10m" or "6h"')
 
 
 def _validate_guidance(data: dict) -> None:

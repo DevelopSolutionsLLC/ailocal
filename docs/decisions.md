@@ -284,7 +284,7 @@ Proposed 2026-12-31 (#275).
 
 **Decision.** A role may name `engine = "splash"`. Ollama stays the owner of every model file and serves all other roles; clients and aliases do not change. The engine is off in every shipped profile.
 
-**Consequences.** Two engines share one GPU and one memory, and neither gives way to the other, so the operator states a limit and a reserve. Splash frees its weights after 10 minutes without a request. The repeat notice does not cover it. Its bundled Python packages are not in the audit, only its own advisories.
+**Consequences.** Two engines share one GPU and one memory, and neither gives way to the other, so the operator states a limit and a reserve. Splash frees its weights after `idle_release` without a request and loads them again in about 2 seconds. The repeat notice does not cover it. Its bundled Python packages are not in the audit, only its own advisories.
 
 **Rejected.** Replacing Ollama: Splash holds one model for each server and does not serve autocomplete. Falling back to Ollama when Splash fails: the user would not learn that the fast engine is off.
 

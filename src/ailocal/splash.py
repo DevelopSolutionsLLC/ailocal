@@ -215,7 +215,7 @@ def command() -> list[str]:
             # Without it the model ended 8 of 31 checks inside its thinking.
             "--strict-thinking", "auto",
             "--max-context", str(max(role["total_context"] for role in served.values())),
-            "--max-memory", f"{own['max_memory_gb']}G"]
+            "--max-memory", f"{own['max_memory_gb']}G", "--idle-release", own["idle_release"]]
 
 
 def state() -> str:
