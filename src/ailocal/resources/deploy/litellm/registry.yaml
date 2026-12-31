@@ -348,6 +348,33 @@ reasoning_loop_guard:
   backends: ["gemma4:*"]
   reasoning_chars: 60000
 
+# Read by hooks/repeat_notice.py. A Qwen4 backend at 3 bits can repeat one tool
+# call, or a cycle of two, until the client stops it: 4 of 27 OpenCode jobs on a
+# 32 GB M2 Pro, 104 to 194 times each. The 4-bit build repeated a call at most 4
+# times in 78 sessions. OpenCode 2.x has no guard (anomalyco/opencode#59339).
+#
+# [REAL] 2026-12-31, 32 GB M2 Pro, qwen4:35b-calibrated (3-bit), thinking off,
+# the four recorded loops resumed at three depths, 4 samples each. The next step
+# stayed in the loop:
+#   as the client sends it                       39/48 (7/16 at the first repeat,
+#                                                32/32 four and twelve steps on)
+#   first and last run, marked with the count     4/48 (2/16 and 2/32)
+#   one loop, a notice on every repeat, all sent  0/6 after two runs, 6/6 after 3,
+#                                                5 and 8: once ignored, it stays so
+#   min_p 0.01 instead                            4/6 after two runs, 6/6 after 5
+# In 132 recorded OpenCode sessions the rule marks these four and one more, where
+# a refused edit was sent again. With the notice the next step was a final answer
+# in 24 of 48; whether the task was then complete is not in these numbers.
+#
+# LIMITS A repeat that says something new each time, thinking included, is marked
+# but stays in the request, the arrangement above that was ignored. A poll whose
+# result does not change is marked too; nothing is blocked. Loops with thinking
+# on, and at other quantizations, are not measured.
+#
+# RETIRE when a captured loop no longer repeats with the notice removed.
+repeat_notice:
+  backends: ["qwen4:*"]
+
 model_classes:
 
   # [REAL] Ollama 0.40.6 / M3 Max 64 GB, 2026-10-22: native MLX,

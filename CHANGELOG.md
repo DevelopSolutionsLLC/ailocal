@@ -2,6 +2,12 @@
 
 Release policy and the meaning of each bump: [docs/maintenance.md](docs/maintenance.md#releasing).
 
+## v0.22.0 (2026-12-31, minor) — A Qwen4 model is told when it repeats itself
+
+### Added
+
+- When a Qwen4 model repeats a tool call, or a cycle of calls, with the same results and nothing new in between, the proxy sends it the first run and the last one, with a notice that says how often the call has run (#272). On a 32 GB M2 Pro the 3-bit Qwen4 35B had repeated a call 104 to 194 times in 4 of 27 OpenCode jobs. Resumed from those four loops, it went on repeating in 4 of 48 tries against 39 of 48 without the notice. Nothing is blocked, and the client's own history is unchanged. `ailocal logs` shows each notice as `repeat_notice`.
+
 ## v0.21.0 (2026-12-30, minor) — MLX models built from original weights
 
 ### Added
