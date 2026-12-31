@@ -130,7 +130,7 @@ try:
         """Send steps, each (call, result) pairs or a user text, to Ollama.
 
         `said` maps a step to the text beside its calls; `split` sends one
-        assistant message per call.
+        assistant message per call; a result of None is never sent.
         """
         messages = [{"role": "user", "content": "go"}]
         for n, step in enumerate(steps):
@@ -141,7 +141,7 @@ try:
                      for i, (call, _) in enumerate(step)]
             messages += [{"role": "assistant", "content": dict(said).get(n, ""), "tool_calls": part}
                          for part in ([[c] for c in calls] if split else [calls])]
-            messages += [{"role": "tool", "tool_call_id": f"call_{n}_{i}", "content": out} for i, (_, out) in enumerate(step)]
+            messages += [{"role": "tool", "tool_call_id": f"call_{n}_{i}", "content": out} for i, (_, out) in enumerate(step) if out is not None]
         given = copy.deepcopy(messages)
         litellm.completion(model=f"ollama_chat/{model}", api_base=f"http://127.0.0.1:{server.server_port}", messages=messages)
         return captured[-1]["messages"] if messages == given else ["the caller's messages changed"]
@@ -157,14 +157,16 @@ try:
            "user message between": counts(test, "again", test), "parallel calls": counts(same, same),
            "half of a parallel step": counts(same, same[:1]), "other backend": counts(test, test, model="gemma4:26b"),
            "new text": counts(test, test, test, said={1: "why?"}), "said before": counts(test, test, test, said={0: "x", 1: "x"}),
-           "cleared by the client": counts(*[[("poll", cleared)]] * 3)}
+           "cleared by the client": counts(*[[("poll", cleared)]] * 3),
+           "interrupted call": counts([("test", None)], "again", test, test)}
     looped, after = results(test, test, test), results(test, test, test, edit, test)
     split = results(same, same, same, split=True)
     called = [c["id"] for m in split for c in m.get("tool_calls") or []]
     answered = [m["tool_call_id"] for m in split if m["role"] == "tool" and m.get("tool_name") == "run"]
     check(got == {"repeat": [0, 3], "cycle of two": [0, 0, 0, 2], "edit between": [0, 0, 0], "result changed": [0, 0],
                   "user message between": [0, 0], "parallel calls": [0, 0, 0, 2], "half of a parallel step": [0, 0, 0],
-                  "other backend": [0, 0], "new text": [0, 2, 3], "said before": [0, 3], "cleared by the client": [0, 0, 0]}
+                  "other backend": [0, 0], "new text": [0, 2, 3], "said before": [0, 3], "cleared by the client": [0, 0, 0],
+                  "interrupted call": [0, 2]}
           and len(looped) == 5 and looped[:3] == results(test) and after[:5] == looped and len(after) == 9
           and called == answered == ["call_0_0", "call_0_1", "call_2_0", "call_2_1"],
           "a Qwen4 backend gets equal tool steps as the first and the last run, marked with the count, and loses no text "
