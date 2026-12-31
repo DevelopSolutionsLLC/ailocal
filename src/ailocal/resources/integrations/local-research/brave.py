@@ -241,6 +241,10 @@ def summary(report: dict, used: int, refusal: str | None) -> str:
     return line
 
 
+class Counted(ResearchError):
+    """A request failed after Brave may have billed it: the ledger counts it."""
+
+
 class Brave:
     def __init__(self, key: str, ledger: Ledger, endpoint: str = ENDPOINT, session_cap: int = 30,
                  images_endpoint: str = IMAGES) -> None:
@@ -278,15 +282,18 @@ class Brave:
         """Return where pictures are from one metered request, not their bytes.
 
         Brave's own thumbnail is left out: its terms allow no lasting copy.
+        The values are Brave's, unchecked: the caller bounds and cleans them.
         """
         data = await self._metered(self.images_endpoint, {'q': query, 'count': max(1, min(count, MOST_IMAGES))})
+        rows = data.get('results', [])
+        if not isinstance(rows, list):
+            raise Counted('BRAVE_INVALID_JSON')
         results = []
-        for item in data.get('results') or []:
+        for item in rows:
             found = item.get('properties') if isinstance(item, dict) else None
             if isinstance(found, dict):
-                size = [found.get(side) if isinstance(found.get(side), int) else None for side in ('width', 'height')]
-                results.append({'title': item.get('title', ''), 'page': item.get('url', ''),
-                                'picture': found.get('url', ''), 'width': size[0], 'height': size[1]})
+                results.append({'title': item.get('title'), 'page': item.get('url'), 'picture': found.get('url'),
+                                'width': found.get('width'), 'height': found.get('height')})
         return results
 
     async def _metered(self, endpoint: str, parameters: Mapping[str, Any]) -> dict:
@@ -310,7 +317,7 @@ class Brave:
         except ResearchError as error:
             # Brave may have billed a request whose response was lost.
             self.ledger.settle(grant, None)
-            raise ResearchError('BRAVE_' + str(error).split(':')[0]) from None
+            raise Counted('BRAVE_' + str(error).split(':')[0]) from None
         code = None
         try:
             data = json.loads(body)
@@ -323,5 +330,5 @@ class Brave:
             known = {'RATE_LIMITED', 'QUOTA_LIMITED', 'SUBSCRIPTION_TOKEN_INVALID', 'OPTION_NOT_IN_PLAN'}
             raise ResearchError(f'BRAVE_HTTP_{status}' + (f'_{code}' if code in known else ''))
         if not isinstance(data, dict):
-            raise ResearchError('BRAVE_INVALID_JSON')
+            raise Counted('BRAVE_INVALID_JSON')
         return data

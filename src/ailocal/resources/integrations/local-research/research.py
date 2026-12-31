@@ -17,7 +17,7 @@ import time
 from typing import Any
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
-from brave import ENDPOINT, IMAGES, MOST_IMAGES, Brave, Ledger, summary
+from brave import ENDPOINT, IMAGES, MOST_IMAGES, Brave, Counted, Ledger, summary
 from transport import SECRET_PARAMETERS, ResearchError, allowed, hostname, request
 
 # Bounded plans: `native` = host-bound API, `broad` = web syntax, `communities`
@@ -57,6 +57,10 @@ THIN_SOURCES = 5
 SEARCH_DEADLINE = 45
 # Second identical call warns, later ones are refused: a definite loop signal.
 REPEAT_LIMIT = 2
+# One image result: characters of an address and pixels of a side.
+MOST_ADDRESS, MOST_SIDE = 2048, 100_000
+# Characters of all image results of one answer, as JSON.
+IMAGES_ANSWER = 100_000
 # SearXNG counts each time_range back from now (relativedelta of one unit);
 # the days are the oldest `since` every such window still reaches.
 TIME_RANGES = (('day', 0), ('week', 6), ('month', 27), ('year', 364))
@@ -142,6 +146,8 @@ class Cache:
             os.close(fd)
             path.chmod(0o600)
             self.db = sqlite3.connect(path, timeout=0.2)
+            # A deleted entry is overwritten, not left in the file's free pages.
+            self.db.execute('PRAGMA secure_delete=ON')
             page_size = self.db.execute('PRAGMA page_size').fetchone()[0]
             self.db.execute(f'PRAGMA max_page_count={64 * 1024 * 1024 // page_size}')
             self.db.execute('CREATE TABLE IF NOT EXISTS cache (key TEXT PRIMARY KEY, expires REAL, value TEXT)')
@@ -156,9 +162,17 @@ class Cache:
         if self.db is None:
             return None
         try:
-            row = self.db.execute('SELECT value FROM cache WHERE key=? AND expires>?',
-                                  (key, time.time())).fetchone()
-            return json.loads(row[0]) if row else None
+            row = self.db.execute('SELECT value, expires FROM cache WHERE key=?', (key,)).fetchone()
+            if row and row[1] > time.time():
+                return json.loads(row[0])
+            if row:
+                # An expired entry goes when it is read, not only at a put.
+                try:
+                    self.db.execute('DELETE FROM cache WHERE key=? AND expires<=?', (key, time.time()))
+                    self.db.commit()
+                except sqlite3.Error:
+                    self.db.rollback()
+            return None
         except (sqlite3.Error, ValueError):
             self.warning = 'CACHE_READ_FAILED: using live results without cache'
             return None
@@ -225,6 +239,35 @@ class Text(HTMLParser):
     def handle_data(self, data: str) -> None:
         if not self.hidden:
             self.parts.append(data)
+
+
+def pictures(rows: list[Any]) -> tuple[list[dict[str, Any]], int]:
+    """Return the image results to pass on and how many the size bound cut.
+
+    A result needs a page and a picture address, each HTTP(S), without
+    credentials and at most MOST_ADDRESS characters; a side that is no
+    integer from 1 to MOST_SIDE becomes None.
+    """
+    def address(value: object) -> str | None:
+        cleaned = clean_url(value) if isinstance(value, str) and len(value) <= MOST_ADDRESS else None
+        return cleaned if cleaned and len(cleaned) <= MOST_ADDRESS else None
+
+    def side(value: object) -> int | None:
+        return value if type(value) is int and 1 <= value <= MOST_SIDE else None
+
+    results, size, left_out = [], 0, 0
+    for item in rows:
+        page, picture = address(item.get('page')), address(item.get('picture'))
+        if not (page and picture):
+            continue
+        result = {'title': plain(str(item.get('title') or ''))[:200], 'page': page, 'picture': picture,
+                  'width': side(item.get('width')), 'height': side(item.get('height'))}
+        size += len(json.dumps(result))
+        if size > IMAGES_ANSWER:
+            left_out += 1
+        else:
+            results.append(result)
+    return results, left_out
 
 
 def plain(value: str) -> str:
@@ -407,7 +450,8 @@ class Research:
     async def image_search(self, query: str, count: int | None = None) -> dict[str, Any]:
         """Return where pictures for `query` are, from one metered request.
 
-        A refusal spends nothing and carries the budget line for the caller.
+        A refusal before sending spends nothing. A request whose answer is
+        lost or invalid stays counted. The error says which, with the budget.
         """
         if not self.config.enable_images:
             raise ResearchError('IMAGES_DISABLED: launch with --enable-images; every call spends a Brave request')
@@ -423,32 +467,37 @@ class Research:
                                 'results have not changed; change the words')
         key = cache_key('brave-images', q.lower(), count)
         found, used = self.cache.get(key), {'used': 0, 'cache_hits': 0, 'refusal': None}
+
+        def failed(code: str, counted: bool) -> ResearchError:
+            line = self.brave_report({**used, 'used': int(counted), 'refusal': code})['summary']
+            what = 'the request was sent and is counted' if counted else 'no request is counted'
+            return ResearchError(f'{code}: no pictures were returned; {what}. {line}')
         if found is None:
+            # The session count rises when a request is reserved.
+            reserved = self.brave.session_used
             try:
                 async with asyncio.timeout(min(self.config.deadline, SEARCH_DEADLINE)):
-                    found = await self.brave.images(q, count)
+                    rows = await self.brave.images(q, count)
             except TimeoutError:
-                raise ResearchError('DEADLINE_EXCEEDED: the image search did not answer in time') from None
+                # A reservation that was never settled stays counted.
+                raise failed('DEADLINE_EXCEEDED', self.brave.session_used > reserved) from None
             except ResearchError as error:
                 code = str(error).split(':')[0]
                 if code == 'BRAVE_NOT_CONFIGURED':
                     raise ResearchError(f'{code}: image search needs a Brave key: {BRAVE_SETUP}') from None
-                line = self.brave_report({**used, 'refusal': code})['summary']
-                raise ResearchError(f'{code}: no pictures were returned. {line}') from None
+                raise failed(code, isinstance(error, Counted)) from None
             used['used'] = 1
-            # Fifteen minutes, as for web results: a repeat costs nothing.
+            results, left_out = pictures(rows)
+            # Only what is passed on is cached, for fifteen minutes.
+            found = {'results': results, 'left_out': left_out}
             self.cache.put(key, found, 900)
         else:
             used['cache_hits'] = 1
         self.calls[signature] = seen + 1
-        results = []
-        for item in found:
-            page, picture = clean_url(str(item.get('page') or '')), clean_url(str(item.get('picture') or ''))
-            if page and picture:
-                results.append({'title': plain(str(item.get('title') or ''))[:200], 'page': page, 'picture': picture,
-                                'width': item.get('width'), 'height': item.get('height')})
-        return {'query': q, 'results': results, 'brave': self.brave_report(used),
+        return {'query': q, 'results': found['results'], 'brave': self.brave_report(used),
                 'warnings': ([self.cache.warning] if self.cache.warning else [])
+                + ([f'RESULTS_LEFT_OUT: {found["left_out"]} more results did not fit one answer']
+                   if found['left_out'] else [])
                 + (['REPEATED_CALL: identical to an earlier image search in this session'] if seen else [])}
 
     def plan(self, query: str, sites: list[str], preset: str,
