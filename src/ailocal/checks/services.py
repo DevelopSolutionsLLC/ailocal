@@ -699,7 +699,8 @@ def check_search_tool_registered() -> CheckResult:
 def check_context_window(token: str, alias: str | None = None) -> CheckResult:
     """Check an oversized prompt is rejected, not silently truncated.
 
-    Unenforced, it returns 200 w/ a garbage answer.
+    Unenforced, it returns 200 w/ a garbage answer. LiteLLM holds an Ollama
+    role to its limit; Splash and llama-server refuse what passes their window.
     """
     roles = {"ailocal-" + role: cfg
              for role, cfg in policy.effective_summary()["roles"].items()
@@ -709,9 +710,8 @@ def check_context_window(token: str, alias: str | None = None) -> CheckResult:
     if alias not in roles:
         return CheckResult("context-window", FAIL,
                            "context-window probe has no enabled selected capability")
-    # Each ' x' is one admission token. Size from the selected limit so a
-    # disabled completion role is not a missing-model request.
-    filler = " x" * (roles[alias]["max_input_tokens"] + 128)
+    # Each ' x' is one token. llama-server rounds its window up by up to 255.
+    filler = " x" * (roles[alias]["num_ctx"] + 512)
     try:
         doc = http_json(f"{PROXY}/v1/chat/completions", token=token, payload={
             "model": alias, "max_tokens": 16,
@@ -720,7 +720,8 @@ def check_context_window(token: str, alias: str | None = None) -> CheckResult:
     except Unreachable as exc:
         return CheckResult("context-window", FAIL,
                            "context-window probe did not complete", str(exc))
-    if "ContextWindowExceededError" in json.dumps(doc):
+    refused = ("ContextWindowExceededError", "context_length_exceeded")
+    if any(code in json.dumps(doc) for code in refused):
         return CheckResult("context-window", PASS,
                            "context-window validation ENFORCED (oversized prompt rejected)")
     return CheckResult("context-window", FAIL,

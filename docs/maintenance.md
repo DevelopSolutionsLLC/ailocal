@@ -138,7 +138,7 @@ Shipped completion selects the official base GGUF tags, `qwen2.5-coder:1.5b-base
 | `qwen2.5-coder:3b-base` | native | 9/80 | 0.571 | 10/10 | 3.2 s | 31 tok/s |
 | MLX mxfp8 import, 1.5B | native | 10/80 | 0.557 | 9/10 | 2.2 s | 36 tok/s |
 
-Differences between working rows are within noise; a repository-level header did not help; a base model takes no instructions. Per-request `max_tokens` does not bind through the proxy, so the role's `num_predict` of 512 is the ceiling, and LiteLLM's `max_input_tokens` of 3,968 rejects an oversized prompt. Ollama 0.40.13 gave the role two 4,608-token slots on 128 GB (0.32.14 halved them). The 3B base is under the non-commercial Qwen Research License; the 1.5B is Apache-2.0. 64/128 GB latency was not measured on target hardware.
+Differences between working rows are within noise; a repository-level header did not help; a base model takes no instructions. Per-request `max_tokens` does not bind through the proxy, so the role's `num_predict` of 512 is the ceiling, and LiteLLM's `max_input_tokens` of 3,968 rejects an oversized prompt on Ollama. Ollama 0.40.13 gave the role two 4,608-token slots on 128 GB (0.32.14 halved them). The 3B base is under the non-commercial Qwen Research License; the 1.5B is Apache-2.0. 64/128 GB latency was not measured on target hardware.
 
 ## Patched Ollama
 

@@ -117,7 +117,7 @@ A role with `engine = "splash"` is served by [Splash](https://github.com/incoai/
 - Shipped chat defaults use GGUF MTP, eager context allocation and q8_0 KV. Cyber is a separate model, so residency must hold both backends; Ollama can evict an idle model, and Cyber's shorter `keep_alive` releases it sooner. Physical 16/32/128 GB fit and simultaneous filled-window residency are [UNVERIFIED].
 - Cold prefill grows with depth; the declared window is an admission budget, not a latency guarantee.
 
-The engines enforce context differently: the MLX runner per request, llama.cpp at load, truncating an over-long prompt from the front with HTTP 200. LiteLLM's `max_input_tokens` is the only layer that fails loudly. Engine behaviour is recorded in `resources/deploy/litellm/registry.yaml`.
+The engines enforce context differently: the MLX runner per request, llama.cpp at load, truncating an over-long prompt from the front with HTTP 200. LiteLLM's `max_input_tokens` is the only layer that fails loudly for a role on Ollama. Splash and llama-server refuse a prompt past their window themselves, so LiteLLM, which can only estimate a Qwen token count, lets a prompt up to twice the limit through to them. Engine behaviour is recorded in `resources/deploy/litellm/registry.yaml`.
 
 ## Model names
 
