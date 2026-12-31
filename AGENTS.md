@@ -2,7 +2,7 @@
 
 ## Purpose
 
-ailocal runs Claude Code, Codex CLI, OpenCode and VS Code Copilot Chat against models on Apple Silicon. A full install serves models through local Ollama and a loopback LiteLLM proxy. Client-only mode connects to an existing HTTPS LiteLLM gateway without provisioning inference services. ailocal owns its runtime, routing and bundled integrations, not repository intelligence or agent definitions, and must stay usable on its own.
+ailocal runs Claude Code, Codex CLI, OpenCode and VS Code Copilot Chat against models on Apple Silicon. A full install serves models through local Ollama, or on request through Splash and llama-server, behind a loopback LiteLLM proxy. Client-only mode connects to an existing HTTPS LiteLLM gateway without provisioning inference services. ailocal owns its runtime, routing and bundled integrations, not repository intelligence or agent definitions, and must stay usable on its own.
 
 ## Source of truth
 
@@ -46,7 +46,7 @@ python3 tests/gate.py          # the regression gate
 python3 tests/gate.py --full   # adds the client compatibility matrix; required before a release
 ```
 
-The gate runs one suite per area — `policy`, `clients`, `install`, `audit`, `imagescan`, `ollama-patch`, `splash`, `gateway`, `gateway-impl` and `model-room` (inside the proxy image), `guidance`, `research`, `artifacts`, `checks`, `tls`, `local_endpoint`, `remote`, `remote_failures`, `remote_install`, `remote_launch`, `remote_cli`, `opencode`, `measurement-contracts` — then the repository invariants. Each suite runs alone as `python3 tests/<name>.py`.
+The gate runs one suite per area — `policy`, `clients`, `install`, `audit`, `imagescan`, `ollama-patch`, `splash`, `completion`, `gateway`, `gateway-impl` and `model-room` (inside the proxy image), `guidance`, `research`, `artifacts`, `checks`, `tls`, `local_endpoint`, `remote`, `remote_failures`, `remote_install`, `remote_launch`, `remote_cli`, `opencode`, `measurement-contracts` — then the repository invariants. Each suite runs alone as `python3 tests/<name>.py`.
 
 To test against scratch roots, set `AILOCAL_CONFIG`, `AILOCAL_CLIENTS`, `AILOCAL_STATE`, `AILOCAL_RUNTIMES`, `CLAUDE_CONFIG_DIR`, `CODEX_HOME` and `AILOCAL_VSCODE_USER`. Never point `HOME` elsewhere: a real CLI then looks for a login keychain there and macOS shows a dialog.
 
@@ -90,7 +90,7 @@ FIVE roots. Each has ONE owner and ONE lifecycle, and `policy.py` is the only pl
 | `~/.config/ailocal` | `AILOCAL_CONFIG` | **the operator** — `profiles/`, `.env.local` | preserved; a shipped default is replaced only while it still matches the digest recorded at install |
 | `~/.config/ailocal` | `AILOCAL_CLIENTS` | **ailocal** — generated client config | disposable; rewritten on every `ailocal start` |
 | `~/.local/state/ailocal` | `AILOCAL_STATE` | ailocal | disposable; between a removal and the next `ailocal clients`, `opencode-removed.json` holds the OpenCode settings to put back |
-| `~/.local/share/ailocal/runtimes` | `AILOCAL_RUNTIMES` | ailocal | immutable versioned installs; teardown removes intact owned payloads and preserves modified/foreign files. The tested OpenCode is in `opencode/` beside it, and Splash and its draft model are in `splash/` and `splash-draft/` |
+| `~/.local/share/ailocal/runtimes` | `AILOCAL_RUNTIMES` | ailocal | immutable versioned installs; teardown removes intact owned payloads and preserves modified/foreign files. The tested OpenCode is in `opencode/` beside it, and Splash, its draft model and llama-server are in `splash/`, `splash-draft/` and `llama/`. `weights/` holds the model files of roles that Ollama does not serve; nothing deletes them |
 
 An override of the policy root must move policy and nothing else. Authored policy and generated client config share a directory and must never share a resolver.
 

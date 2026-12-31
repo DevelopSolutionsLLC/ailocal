@@ -183,13 +183,10 @@ def store(source: dict) -> None:
     shutil.rmtree(fetched)
 
 
-def prune_store(kept: list[dict]) -> None:
-    """Delete stored revisions that no source in `kept` names."""
-    names = {source["revision"] for source in kept}
-    for folder in policy.weights_root().iterdir() if policy.weights_root().is_dir() else ():
-        if folder.name not in names:
-            shutil.rmtree(folder)
-            print(f"  Deleted the unused weights {folder}", flush=True)
+def unused(kept: list[dict]) -> list[Path]:
+    """Return the stored revisions that no source in `kept` names."""
+    names, root = {source["revision"] for source in kept}, policy.weights_root()
+    return sorted(folder for folder in root.iterdir() if folder.name not in names) if root.is_dir() else []
 
 
 def _receipts() -> Path:

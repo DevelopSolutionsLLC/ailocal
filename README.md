@@ -1,6 +1,6 @@
 # ailocal
 
-Run Claude Code, Codex CLI, OpenCode and VS Code Copilot Chat against local models on your Mac. ailocal serves models through Ollama behind an OpenAI- and Anthropic-compatible proxy on `127.0.0.1:4000`, picks models that fit your memory, verifies every download against a pinned hash, installs OpenCode, and configures each supported client it finds. With a local model, nothing leaves your machine unless the agent searches the web or a public documentation service. OpenCode can also use online models once you sign in to a provider; see the [guide](docs/guide.md#opencode).
+Run Claude Code, Codex CLI, OpenCode and VS Code Copilot Chat against local models on your Mac. ailocal serves models through Ollama, or on an M3 or newer through the faster [Splash](docs/guide.md#profiles), behind an OpenAI- and Anthropic-compatible proxy on `127.0.0.1:4000`, picks models that fit your memory, verifies every download against a pinned hash, installs OpenCode, and configures each supported client it finds. With a local model, nothing leaves your machine unless the agent searches the web or a public documentation service. OpenCode can also use online models once you sign in to a provider; see the [guide](docs/guide.md#opencode).
 
 **Full-install requirements:** macOS on Apple Silicon, 16 GB unified memory, [Homebrew](https://brew.sh). Allow 10–55 GB for models, depending on tier. Client-only mode does not install or size local models.
 
@@ -29,7 +29,7 @@ Omit `--ca-file` when the gateway certificate verifies with the client runtime's
 brew install --cask docker-desktop ollama-binary     # open Docker Desktop once afterwards
 brew install pipx ripgrep trivy cosign                # cosign is recommended, the rest required
 brew install --cask claude-code codex visual-studio-code   # any you want; open VS Code once
-pipx install git+https://github.com/DevelopSolutionsLLC/ailocal.git@v0.24.0
+pipx install git+https://github.com/DevelopSolutionsLLC/ailocal.git@v0.25.0
 ailocal install
 ailocal check                                        # success: CHECK: OK on the last line
 ```

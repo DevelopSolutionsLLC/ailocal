@@ -2,6 +2,18 @@
 
 Release policy and the meaning of each bump: [docs/maintenance.md](docs/maintenance.md#releasing).
 
+## v0.25.0 (2026-12-31, minor) — A Mac with Splash can run without Ollama
+
+### Added
+
+- `AILOCAL_OLLAMA=off` in `.env.local` turns Ollama off for ailocal: install removes its launchd agents, and start, check, audit and update no longer need it (#282). Every enabled role must name another engine. The Ollama program and its models stay on disk. Without the line nothing changes. [The guide](docs/guide.md) has the steps.
+- `[completion]` can name `engine = "llama-server"`, llama.cpp's server at a pinned release, so autocomplete needs no Ollama (#282). For one fill-in-the-middle prompt it wrote the same text as Ollama.
+- `ailocal audit` reads llama.cpp's advisories and compares its numbered build with the range and the fix that each one names.
+
+### Changed
+
+- **Breaking:** a role with `engine = "splash"` must name the files of a pinned commit: `source = {"repository", "revision", "files"}`. The form that names an Ollama pull (`"model"`, `"sha256"`) is refused there and works on Ollama as before. ailocal keeps these files in `~/.local/share/ailocal/weights`. A file that Ollama's store has is hard-linked, not downloaded again.
+
 ## v0.24.0 (2026-12-31, minor) — Splash can serve the large models
 
 ### Added

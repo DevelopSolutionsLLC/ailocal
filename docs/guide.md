@@ -158,7 +158,7 @@ Windows are totals including the output reserve (K = 1,024 tokens). The 0.15 rol
 | allow two parallel Ollama requests where measured | `AILOCAL_OLLAMA_NUM_PARALLEL=2` in `.env.local`, then `ailocal install --yes` |
 | return to stock Ollama from the patched runtime | `ailocal install --yes --ollama-patch none` with a profile that does not require the patch |
 
-On an M3 or newer with macOS 26.4, the large models can run on [Splash](architecture.md#splash), which reads and writes faster than Ollama with the same Qwen4 35B files. No shipped profile uses it. To switch, edit the profile and run `ailocal install`:
+On an M3 or newer with macOS 26.4, the large models can run on [Splash](architecture.md#splash), which reads and writes faster than Ollama with the same Qwen4 35B files. No shipped profile uses it. To switch, edit the profile in `~/.config/ailocal/profiles/` and run `ailocal install`:
 
 1. Give `[primary]` and `[fast]` the same Qwen4 35B GGUF, and `[cyber]` its own if it is to run on Splash too. A model of another family needs a draft model made for it.
 2. Add `engine = "splash"` to each of them.
@@ -168,7 +168,7 @@ On an M3 or newer with macOS 26.4, the large models can run on [Splash](architec
 [primary]   # and the same three lines in [fast]
 engine = "splash"
 active = "qwen4:35b-calibrated"
-source = {"repository" = "unsloth/Qwen4-35B-A3B-GGUF", "revision" = "e1bd2361e113c6445bcacb4f1f9c8b99e46a2dda", "files" = ["UD-Q4_K_M/Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf", "UD-Q4_K_M/Qwen4-35B-A3B-UD-Q4_K_M-00002-of-00002.gguf", "mmproj-BF16.gguf"], "renderer" = "qwen4", "parser" = "qwen4"}
+source = {"repository" = "unsloth/Qwen4-35B-A3B-GGUF", "revision" = "e1bd2361e113c6445bcacb4f1f9c8b99e46a2dda", "files" = ["UD-Q4_K_M/Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf", "UD-Q4_K_M/Qwen4-35B-A3B-UD-Q4_K_M-00002-of-00002.gguf", "mmproj-BF16.gguf"]}
 
 [splash]
 draft = {"repository" = "incoai/Qwen4-35B-A3B-DFlash2", "revision" = "c57d1bbcaafd9d1f76926faeec721d46328d4272"}
@@ -180,7 +180,21 @@ reserve_gb = 12     # what runs beside it: renders, Ollama models
 
 `keep_alive` in the role is the time that its model stays in memory after its last use: one duration such as `"20m"` or `"6h"`, or `-1` for always. After a change by hand, run `ailocal start`. The main model and the cyber model take turns: the one you use frees the other, and a switch takes a few seconds.
 
-To go back, remove the `engine` lines and run `ailocal start`. The next `ailocal install` deletes Splash and its draft model.
+With both large models on Splash, a Mac needs Ollama only for autocomplete and for apps of your own that call it. To turn it off:
+
+1. Move or stop every app that calls port 11434 or the proxy's `/ollama` paths.
+2. Give `[completion]` another engine, or `enabled = false`:
+
+   ```toml
+   [completion]
+   engine = "llama-server"
+   active = "qwen2.5-coder:3b-base"
+   source = {"repository" = "ggml-org/Qwen2.5-Coder-3B-Q8_0-GGUF", "revision" = "9c1de162ae417c9c3aacde97c729c4128de047d8", "files" = ["qwen2.5-coder-3b-q8_0.gguf"]}
+   ```
+
+3. Add `AILOCAL_OLLAMA=off` to `~/.config/ailocal/.env.local` and run `ailocal install`. The Ollama program and its models stay on disk until you delete them.
+
+To go back to Ollama, delete the `AILOCAL_OLLAMA` line and the `engine` lines, add `"renderer" = "qwen4", "parser" = "qwen4"` to each `source`, and run `ailocal install`. It deletes Splash, its draft model and llama-server, and names the folder with the unused weights.
 
 The patched Ollama runtime is built only for `--ollama-patch` or a role that declares it, and needs Go and Xcode's command-line tools; no shipped profile requires it.
 
@@ -246,7 +260,7 @@ To upgrade ailocal: `pipx install --force` the new release tag, then `ailocal st
 
 ## Removing ailocal
 
-`ailocal teardown` removes the containers and volumes, the three login agents and their published `OLLAMA_*` environment, `~/Library/Logs/ailocal`, intact owned patched runtimes, generated presets, Docker Desktop settings it changed (restored), and every client entry it can prove it wrote outside its roots: the two `~/.zshrc` lines, the Copilot instruction file, the `research` and `agent` MCP entries, the VS Code provider group and recommended settings still at their shipped value. `ailocal clients --remove` reverses the client entries alone. After a new install, `ailocal clients` puts these entries back, with the OpenCode settings that the removal recorded; VS Code needs the API key [once more](#vs-code). Teardown keeps `~/.config/ailocal`, the client root and `/Users/Shared/ollama/models`; delete those by hand. If you used `ailocal bind lan`, also delete `~/.local/state/ailocal/tls` and remove the ailocal CA from every machine that trusts it; a supplied certificate in `~/.config/ailocal/tls` is yours to delete.
+`ailocal teardown` removes the containers and volumes, the login agents and their published `OLLAMA_*` environment, `~/Library/Logs/ailocal`, intact runtimes that ailocal installed, generated presets, Docker Desktop settings it changed (restored), and every client entry it can prove it wrote outside its roots: the two `~/.zshrc` lines, the Copilot instruction file, the `research` and `agent` MCP entries, the VS Code provider group and recommended settings still at their shipped value. `ailocal clients --remove` reverses the client entries alone. After a new install, `ailocal clients` puts these entries back, with the OpenCode settings that the removal recorded; VS Code needs the API key [once more](#vs-code). Teardown keeps `~/.config/ailocal`, the client root, `~/.local/share/ailocal/weights` and `/Users/Shared/ollama/models`; delete those by hand. If you used `ailocal bind lan`, also delete `~/.local/state/ailocal/tls` and remove the ailocal CA from every machine that trusts it; a supplied certificate in `~/.config/ailocal/tls` is yours to delete.
 
 ## Troubleshooting
 

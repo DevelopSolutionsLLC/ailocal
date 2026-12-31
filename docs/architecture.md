@@ -57,6 +57,8 @@ Nothing outside this list is created. Shipped `deploy/` and `clients/` trees are
 | `$AILOCAL_STATE/local-research/` | research MCP | Bounded SQLite caches and the Brave ledger. |
 | `~/.config/ailocal/` client files (`$AILOCAL_CLIENTS`) | `start` | Disposable, rewritten every start: `integration-contract.json`, `configure.zsh`, hooks, `claude/` (settings, seeded `.claude.json`, managed `agents/`, `commands/`, `references/`), `codex/` (`config.toml`, `model_catalog.json`, `skills/`). `claude/plugins/` and `claude/backups/` are written by the `claude` binary, not ailocal. Neither root carries `CLAUDE.md`/`AGENTS.md`: Cadence composes those. |
 | `~/Library/LaunchAgents/com.ailocal.{ollama,ollama-env,ollama-watch}.plist` | `install` | The server runs the `ollama` on `PATH` (the cask symlink), so an upgrade relinks it; `ollama-watch` restarts the server when the executable is no longer the link target (on change and every five minutes), and when it answers none of six version requests within ten seconds each (every five minutes). A frozen server is ended with `SIGQUIT`, so its error log holds a goroutine dump. Logs in `~/Library/Logs/ailocal/`. |
+| `~/Library/LaunchAgents/com.ailocal.{splash-main,splash-cyber,completion}.plist` | `install`, `start` | Only for roles on another engine; `ailocal stop` removes them. |
+| `~/.local/share/ailocal/weights/<revision>/` | `install` | The model files of those roles. No command deletes them. |
 | `/Users/Shared/ollama/models` | `install` | Shared model store, group-writable + setgid; an existing `~/.ollama/models` is moved here before `OLLAMA_MODELS` is repointed. |
 | `~/.zshrc` | `clients` | Two marker-commented lines (`# ailocal-configure`, `# ailocal-finalize`) after a timestamped backup (newest 3 kept). |
 | `~/.copilot/instructions/ailocal.instructions.md`, `~/.copilot/mcp-config.json`, VS Code `User/mcp.json`, `chatLanguageModels.json`, `settings.json` | `clients vscode`, `start` | The Copilot instruction file; `research` and `agent` MCP entries (absolute launcher path, foreign entries preserved); the native `customendpoint` group `ailocal`, refreshed by `start` only if it exists. The API key is not written: it lives in VS Code SecretStorage. |
@@ -80,17 +82,25 @@ Generation completes before `docker compose up`; nothing regenerates a mounted a
 
 A role with `engine = "splash"` is served by [Splash](https://github.com/incoai/splash) instead of Ollama ([028](decisions.md#028-splash-can-serve-the-large-models-of-a-large-mac)). `splash.py` owns all of it: the release pinned in `deploy/splash/runtime.toml`, the draft model pinned in the profile, the launchd agents and their key. Clients still call the proxy on port 4000.
 
-- One server holds one model. `primary` and `fast` share the server on `127.0.0.1:11435` (`com.ailocal.splash-main`) and must name one model; `cyber` has its own on `127.0.0.1:11436` (`com.ailocal.splash-cyber`). `completion` stays on Ollama.
+- One server holds one model. `primary` and `fast` share the server on `127.0.0.1:11435` (`com.ailocal.splash-main`) and must name one model; `cyber` has its own on `127.0.0.1:11436` (`com.ailocal.splash-cyber`). `completion` runs on Ollama or on [llama-server](#autocomplete-without-ollama).
 - One model is in memory at a time. Before a request goes to one server, the proxy hook `model_room` asks the other to free its weights. An idle server does so at once and keeps its prompt cache; its next request loads the weights again. A busy one refuses, so the request waits in line for up to 240 seconds in all and then fails with a message that names the busy model. A client that calls a Splash port directly goes around this.
 - After a login both servers load their model until the first request or until `cyber` is idle for its `keep_alive`. On a 64 GB Mac that left 12% of the memory free, without swapping.
 - `keep_alive` means the same as on Ollama: the time that a model stays in memory after its last use. The longest value of a server's roles counts.
-- The weights are hard links to the blobs that Ollama imported, so they take no disk space. `ailocal stop`, or a profile without Splash, removes the links; Ollama's files stay. A model that moves to Splash leaves Ollama's memory when its server starts.
-- `ailocal start` keeps a server that already runs the right command. It stops one that is dead, not one that works, so a stopped Ollama does not end a running Splash.
+- The weights are in ailocal's own store, `~/.local/share/ailocal/weights/<revision>`. `ailocal install` checks each file against the hash of the pinned commit. A file that Ollama's store already has is hard-linked and takes no more disk space; the others are downloaded. The store outlives a stop, a teardown and Ollama itself; install names a folder that no role uses and deletes none. A model that moves to Splash leaves Ollama's memory when its server starts.
+- `ailocal start` keeps a server that already runs the right command. It stops one that is dead, not one that works.
 - The key is generated into `$AILOCAL_STATE/env` (0600). The agent reads it there at launch, because a launch agent's file is readable by every user.
 - `splash.max_memory_gb + splash.reserve_gb + 16` must fit in the Mac's memory. The reserve is for what runs at the same time: renders and the Ollama models that stay loaded. ailocal cannot see those, so a reserve that is too small passes the check and the Mac swaps.
 - Nothing falls back to Ollama. When Splash does not run, its aliases answer with an error, and `ailocal check` says why.
 - The proxy names it `custom_openai`: with LiteLLM 1.114.2 the `openai` and `hosted_vllm` providers send some requests without the role's output limit, and `hosted_vllm` loses "thinking off" (2026-12-31).
 - The repeat notice works on requests to Ollama only.
+
+### Autocomplete without Ollama
+
+`[completion]` with `engine = "llama-server"` runs on llama.cpp's server (`completion.py`), because Splash has no autocomplete and Ollama would otherwise run for this one small model. The release is pinned in `deploy/llama/runtime.toml`; of its archive only the server, its libraries and the license are kept. The launchd agent `com.ailocal.completion` listens on `127.0.0.1:11437` with the same key as Splash and frees the model after `keep_alive`. The proxy names it `openai`, since the `model_room` hook takes every `custom_openai` entry for a Splash server and would free the large models. For one fill-in-the-middle prompt it wrote the same 32 tokens as Ollama (2026-12-31).
+
+### A Mac without Ollama
+
+`AILOCAL_OLLAMA=off` in `.env.local` turns Ollama off for ailocal ([029](decisions.md#029-a-mac-can-run-without-ollama)). Every enabled role must then name another engine, or install and start refuse. `ailocal install` removes the three Ollama agents and their published environment; `check`, `audit` and `update` no longer ask for Ollama, and the proxy's `/ollama` paths are gone. The Ollama program and its models stay on disk.
 
 ## Geometry
 

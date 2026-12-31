@@ -102,6 +102,7 @@ def _suites(full: bool) -> list:
             ("image-layer scan: findings, never clean unscanned, required trivy", [py, "tests/imagescan.py"]),
             ("patched Ollama runtime", [py, "tests/ollama-patch.py"]),
             ("Splash engine", [py, "tests/splash.py"]),
+            ("Autocomplete engine", [py, "tests/completion.py"]),
             ("gateway: tool repair and proxy auth", [py, "tests/gateway.py"]),
             ("gateway in the proxy image: hook import, reasoning effort, tool identity, loop guard",
              ["/bin/bash", "tests/in-container.sh", "tests/gateway-impl.py"]),

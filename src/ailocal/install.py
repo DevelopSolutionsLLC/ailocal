@@ -1259,29 +1259,8 @@ def client_audit() -> list:
     return out + _vscode_findings()
 
 
-def audit() -> list:
-    """Return read-only CheckResults; `detail` is the path cleanup acts on."""
-    from .checks import CheckResult, SKIP, WARN, passed
-
-    results: list = []
-
-    def flag(klass: str, item: str, location: str | Path, action: str) -> None:
-        results.append(CheckResult(klass.lower(), WARN, f"{klass} {item}",
-                                   str(location), action))
-
-    def fine(summary: str) -> None:
-        results.append(passed("install", summary))
-
-    def note(summary: str) -> None:
-        results.append(CheckResult("install", SKIP, summary))
-
-    cfg = policy.deployed_client_root()
-    configure = cfg / "configure.zsh"
-    if configure.is_file() and "CLAUDE_CONFIG_DIR" in configure.read_text():
-        fine("isolation  configure.zsh sets CLAUDE_CONFIG_DIR")
-    else:
-        flag("DUPLICATE", "claude-local may share the cloud config root", configure,
-             "re-run ailocal clients claude")
+def _audit_ollama(flag: Callable[..., None], fine: Callable[[str], None], note: Callable[[str], None]) -> str:
+    """Report Ollama's agents and who holds its port; return that pid."""
     for label in ("com.ailocal.ollama", "com.ailocal.ollama-env", "com.ailocal.ollama-watch"):
         plist = LA_DIR / f"{label}.plist"
         if not plist.is_file():
@@ -1308,13 +1287,41 @@ def audit() -> list:
              "a competing Ollama instance", f"kill {holder}, then ailocal install")
     else:
         fine(f"port 11434 owned by the managed LaunchAgent (pid {holder})")
+    return holder
+
+
+def audit() -> list:
+    """Return read-only CheckResults; `detail` is the path cleanup acts on."""
+    from .checks import CheckResult, SKIP, WARN, passed
+
+    results: list = []
+
+    def flag(klass: str, item: str, location: str | Path, action: str) -> None:
+        results.append(CheckResult(klass.lower(), WARN, f"{klass} {item}",
+                                   str(location), action))
+
+    def fine(summary: str) -> None:
+        results.append(passed("install", summary))
+
+    def note(summary: str) -> None:
+        results.append(CheckResult("install", SKIP, summary))
+
+    cfg = policy.deployed_client_root()
+    configure = cfg / "configure.zsh"
+    if configure.is_file() and "CLAUDE_CONFIG_DIR" in configure.read_text():
+        fine("isolation  configure.zsh sets CLAUDE_CONFIG_DIR")
+    else:
+        flag("DUPLICATE", "claude-local may share the cloud config root", configure,
+             "re-run ailocal clients claude")
+    managed = policy.uses_ollama()
+    holder = _audit_ollama(flag, fine, note) if managed else ""
 
     # A removed log dir is invisible elsewhere: the agent writes to an unlinked
     # inode until restarted, so the fix is mkdir and kickstart.
     if not LOG_DIR.is_dir():
         flag("MISSING", "log directory is gone; server output is unreadable",
-             LOG_DIR, f"mkdir -p '{LOG_DIR}' && launchctl kickstart -k "
-                      f"gui/{os.getuid()}/com.ailocal.ollama")
+             LOG_DIR, f"mkdir -p '{LOG_DIR}' && " + (
+                 f"launchctl kickstart -k gui/{os.getuid()}/com.ailocal.ollama" if managed else "ailocal start"))
     elif holder and any(
             "(deleted)" in line and str(LOG_DIR) in line
             for line in command_output("lsof", "-b", "-w", "-p", holder, timeout=15).splitlines()):
@@ -1388,7 +1395,7 @@ def validate_install_args(argv: list[str]) -> None:
 
 
 def _set_up_ollama(requested_patch: str | None) -> int:
-    """Run the selected Ollama under launchd; return 1 when it is not serving."""
+    """Run the selected Ollama under launchd; return 1 if it does not serve."""
     # Build/test first: a failed candidate never stops the running runtime.
     candidate_binary = None
     if requested_patch not in (None, "none"):
@@ -1455,6 +1462,8 @@ def cmd_install(argv: list[str]) -> int:
     requested_patch = _opt(argv, "--ollama-patch")
     if requested_patch not in (None, "none", policy.ollama_patch_spec()["id"]):
         raise SystemExit("--ollama-patch requires gemma4-switch-glu or none")
+    if requested_patch not in (None, "none") and not policy.uses_ollama():
+        raise SystemExit("--ollama-patch needs Ollama, which AILOCAL_OLLAMA=off turns off; nothing was changed.")
     if requested_patch is None and policy.ollama_patch_selection() not in (
             "", policy.ollama_patch_spec()["id"]):
         raise SystemExit("Unknown AILOCAL_OLLAMA_PATCH; no runtime or service was changed.")
@@ -1523,7 +1532,9 @@ def cmd_install(argv: list[str]) -> int:
 
     if not policy.uses_ollama():
         step("Ollama is turned off (AILOCAL_OLLAMA)")
-        remove_ollama_agents()
+        # Later runs must not clear the environment of an operator's own Ollama.
+        if any((LA_DIR / f"{label}.plist").exists() for label in AGENTS + RETIRED_AGENTS):
+            remove_ollama_agents()
         ok("its models stay on disk")
     elif _set_up_ollama(requested_patch):
         return 1
@@ -1556,8 +1567,9 @@ def cmd_install(argv: list[str]) -> int:
     try:
         splash.install()
         completion.install()
-        model_sources.prune_store([cfg["source"] for cfg in policy.effective_summary()["roles"].values()
-                                   if cfg["engine"] != "ollama" and cfg.get("source")])
+        for folder in model_sources.unused([cfg["source"] for cfg in policy.effective_summary()["roles"].values()
+                                            if cfg["engine"] != "ollama" and cfg.get("source")]):
+            warn(f"no role uses the weights in {folder}; delete the folder if you do not need them")
         problems = runtime.start_engines()
     except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
         problems = [str(error)]
