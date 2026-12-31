@@ -64,8 +64,9 @@ def _steps(messages: Sequence[dict[str, Any]]) -> Iterator[_Step | None]:
     calls: list[Any] = []
     results: list[Any] = []
     said: set[str] = set()
+    end: dict[str, Any] = {"role": "end"}
     first = 0
-    for index, message in enumerate([*messages, {"role": "end"}]):
+    for index, message in enumerate([*messages, end]):
         if message.get("role") == "tool":
             results.append({k: v for k, v in message.items() if k not in ("id", "tool_call_id")})
             continue
