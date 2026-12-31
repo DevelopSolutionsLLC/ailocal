@@ -68,6 +68,89 @@ def stopped_pulls() -> dict[str, bool]:
     return got
 
 
+def original_weights() -> dict[str, bool]:
+    """Return how original weights are fetched and quantized (#269)."""
+    files = {"model.safetensors": b"w", "config.json": b"{}", "run.py": b"code", "tok/tokenizer.json": b"t", "tok/config.json": b"other"}
+    blob = lambda data: hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest()  # noqa: E731
+    recipe = {"repository": "fixture/model", "revision": "a" * 40, "quantize": "nvfp4", "renderer": "qwen4", "parser": "qwen4", "tokenizer": "tok"}
+    listing = {"sha": "a" * 40, "siblings": [{"rfilename": n, "size": len(d), "blobId": blob(d)} for n, d in files.items()]}
+    got = {}
+    changed = {**files, "model.safetensors": b"x"}
+    for label, served, digest, free in (("reviewed originals", files, "sha256:n", 10**9), ("changed originals", changed, "sha256:n", 10**9),
+                                        ("import the daemon does not list", files, None, 10**9), ("too little disk space", files, "sha256:n", 3)):
+        made, asked = {}, []
+
+        def run(command, _made=made, **k):
+            if "create" in command:
+                root = Path(command[-1]).parent
+                _made.update(command=command, store=k["env"]["OLLAMA_MODELS"], files={f.name: f.read_text() for f in root.iterdir()})
+            return NS(returncode=0)
+
+        def answer(request, _served=served, _asked=asked, **k):
+            url = getattr(request, "full_url", request)
+            _asked.append(url)
+            return io.BytesIO(b'{"renderer": "qwen4", "parser": "qwen4"}' if url.endswith("/api/show") else json.dumps(listing).encode()
+                              if "/api/" in url else _served[url.split("a" * 40 + "/")[1]])
+        with tempfile.TemporaryDirectory() as box, po(M.policy, "state_root", return_value=Path(box)), \
+                po(M.policy, "ollama_model_store", return_value=Path("/store")), po(M.policy, "ollama_binary", return_value="ollama"), \
+                po(M, "verify_load", return_value=True), po(M, "_digest", return_value=digest), \
+                po(M.shutil, "disk_usage", return_value=NS(free=free)), po(M.subprocess, "run", side_effect=run), po(M.urllib.request, "urlopen", side_effect=answer), quiet():
+            got[label] = M.install("fixture:s", recipe) and M.current("fixture:s", recipe)
+            kept = (Path(box) / "model-sources" / ("a" * 40) / "model.safetensors").exists()
+        if digest is None:
+            got["nothing is downloaded twice after a failed import"] = kept
+        if free == 3:
+            got["nothing is downloaded without the space for it"] = not [url for url in asked if "/resolve/" in url]
+        if label.startswith("reviewed"):
+            got["only model files and the named tokenizer are used"] = (
+                set(made["files"]) == {"model.safetensors", "config.json", "tokenizer.json", "Modelfile"} and made["files"]["config.json"] == "{}")
+            got["only the pinned quantization and chat format are used"] = (
+                made["command"][1:5] == ["create", "fixture:s", "-q", "nvfp4"] and made["store"] == "/store"
+                and "RENDERER qwen4\nPARSER qwen4\n" in made["files"]["Modelfile"])
+    return got
+
+
+def split_weights() -> dict[str, bool]:
+    """Return how pinned GGUF files are checked and imported (#270)."""
+    parts = {"q4/m-1-of-2.gguf": b"one", "q4/m-2-of-2.gguf": b"two", "mmproj.gguf": b"eye"}
+    listed = {**parts, "q8/m-1-of-2.gguf": b"other", "config.json": b"{}"}
+    recipe = {"repository": "fixture/model", "revision": "a" * 40, "files": list(parts), "renderer": "qwen4", "parser": "qwen4"}
+    listing = {"sha": "a" * 40, "siblings": [{"rfilename": n, "size": len(d), "lfs": {"sha256": hashlib.sha256(d).hexdigest()}}
+                                             for n, d in listed.items()]}
+    got = {}
+    for label, served, source in (("reviewed parts", listed, recipe), ("changed part", {**listed, "q4/m-2-of-2.gguf": b"TWO"}, recipe),
+                                  ("part the commit lacks", listed, {**recipe, "files": [*parts, "q4/m-3-of-3.gguf"]})):
+        made: list[str] = []
+
+        def run(command, _made=made, **k):
+            _made.append(Path(command[-1]).read_text())
+            return NS(returncode=0)
+
+        def answer(request, _served=served, **k):
+            url = getattr(request, "full_url", request)
+            return io.BytesIO(b'{"renderer": "qwen4", "parser": "qwen4"}' if url.endswith("/api/show") else json.dumps(listing).encode()
+                              if "/api/" in url else _served[url.split("a" * 40 + "/")[1]])
+        with tempfile.TemporaryDirectory() as box, po(M.policy, "state_root", return_value=Path(box)), \
+                po(M.policy, "ollama_model_store", return_value=Path("/store")), po(M.policy, "ollama_binary", return_value="ollama"), \
+                po(M, "verify_load", return_value=True), po(M, "_digest", return_value="sha256:n"), \
+                po(M.subprocess, "run", side_effect=run), po(M.urllib.request, "urlopen", side_effect=answer), quiet():
+            got[label] = M.install("fixture:s", source) and M.current("fixture:s", source)
+            root = Path(box) / "model-sources" / ("a" * 40)
+        if label.startswith("reviewed"):
+            got["only the named files are imported, in their order"] = made == [
+                "".join(f'FROM "{root / Path(n).name}"\n' for n in parts) + "RENDERER qwen4\nPARSER qwen4\n"]
+    role = {"role": "Primary", "active": "qwen4:35b", "context_input": 1024, "max_output": 64}
+    for label, files in {"reviewed file list": list(parts), "no file": [], "file outside the repository": ["../m.gguf"],
+                         "absolute file": ["/m.gguf"], "file of another kind": ["run.py"], "same name twice": ["a/m.gguf", "b/m.gguf"],
+                         "file with a line break": ["m.gguf\nADAPTER x.gguf"], "text instead of a list": "m.gguf"}.items():
+        try:
+            M.policy._validate_role("primary", {**role, "source": {**recipe, "files": files}})
+            got[label] = True
+        except M.policy.ProfileError:
+            got[label] = False
+    return got
+
+
 def native_gguf():
     S.section("native GGUF aliases bind the reviewed pins (#87)")
     pin = {c: hashlib.sha256(c.encode()).hexdigest() for c in "dfeca"}
@@ -119,11 +202,11 @@ def native_gguf():
                 not any(b"draft_files" in call.args[0].data for call in asked.call_args_list)
     want = {label: label.startswith("reviewed") for label in got}
     loads = checked_models()
-    stopped = stopped_pulls()
+    stopped = {**stopped_pulls(), **original_weights(), **split_weights()}
     check(got == want and loads == {"busy reported": (0, ["idle:1b"]), "server silent": (0, ["busy:1b", "idle:1b"])}
           and stopped == {label: label.startswith(("reviewed", "only", "nothing")) for label in stopped},
           "only an alias whose weights, head and projector match the reviewed digests installs, also when the pull ends "
-          "after them (#261); install loads each installed model to check it, except one that Ollama holds in memory (#260)",
+          "after them (#261); original weights are checked and quantized as pinned (#269); a model in several GGUF files is imported from the files the profile names (#270); install loads each installed model to check it, except one that Ollama holds in memory (#260)",
           repr(({k: v for k, v in got.items() if v != want[k]}, stopped, loads)))
 
 

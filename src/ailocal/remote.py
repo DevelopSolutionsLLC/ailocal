@@ -358,7 +358,7 @@ def codex_arguments(origin: str, models: dict[str, dict[str, Any]]) -> list[str]
         "model_providers.ailocal.base_url": url,
         "model_providers.ailocal.env_key": "AILOCAL_REMOTE_KEY",
         "model_providers.ailocal.wire_api": "responses",
-        "model_providers.ailocal.stream_idle_timeout_ms": 600000,
+        "model_providers.ailocal.stream_idle_timeout_ms": 900000,
         "shell_environment_policy.ignore_default_excludes": False,
         "shell_environment_policy.filters.AILOCAL_REMOTE_KEY": "exclude"}
     return [part for name, value in values.items() for part in ("-c", f"{name}={json.dumps(value)}")]

@@ -120,7 +120,7 @@ wire_api   = "responses"
 # (verified: response.completed + [DONE] even with tool calls). These raise the
 # idle timeout and retry budget so a slow first token isn't mistaken for a dead
 # stream. (Warm prefix-cache hits after the first turn are much faster.)
-stream_idle_timeout_ms = 600000   # 10 min — cover cold prompt-processing on large contexts
+stream_idle_timeout_ms = 900000   # the proxy's own limit; a full window takes minutes to read
 stream_max_retries     = 10
 request_max_retries    = 4
 

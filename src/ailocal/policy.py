@@ -518,6 +518,14 @@ def model_name(section: dict, guide: dict) -> str:
     return guide.get("name") or str(section.get("active", ""))
 
 
+def effort_levels(section: dict) -> list[str]:
+    """Return the thinking levels that the role's backend tells apart."""
+    # Ollama's qwen4 renderer reads `medium` as `high`, and a change of level
+    # makes the model read the whole conversation again.
+    qwen4 = str(section.get("active", "")).startswith("qwen4:")
+    return ["none", "low", "high"] if qwen4 else ["none", "low", "medium", "high"]
+
+
 def readable_name(value: object) -> bool:
     """Return whether a model's name fits one line of a client's list."""
     return isinstance(value, str) and value.isprintable() and 0 < len(value.strip()) <= 80
@@ -587,9 +595,25 @@ def _validate_role(role: str, cfg: object) -> None:
             or not all(isinstance(token, str) and token for token in cfg["stop"])):
         raise ProfileError(PROFILE_SCHEMA_INVALID, f"{role}.stop must be a nonempty string list")
     if source is not None:
-        snapshot = (isinstance(source, dict) and set(source) == {"repository", "revision"}
+        # Original weights need a quantization, and GGUF files their names;
+        # both need Ollama's own chat format.
+        snapshot_keys = {"repository", "revision"}
+        convert_keys = {"quantize", "renderer", "parser"}
+        file_keys = {"files", "renderer", "parser"}
+        files = source.get("files", []) if isinstance(source, dict) else []
+        snapshot = (isinstance(source, dict)
+                    and set(source) in (snapshot_keys, snapshot_keys | convert_keys,
+                                        snapshot_keys | convert_keys | {"tokenizer"},
+                                        snapshot_keys | file_keys)
                     and re.fullmatch(r"[\w.-]+/[\w.-]+", str(source.get("repository", "")))
-                    and re.fullmatch(r"[0-9a-f]{40}", str(source.get("revision", ""))))
+                    and re.fullmatch(r"[0-9a-f]{40}", str(source.get("revision", "")))
+                    and source.get("quantize", "nvfp4") in ("nvfp4", "mxfp8")
+                    and isinstance(files, list) and ("files" not in source or files)
+                    and all(isinstance(f, str) and re.fullmatch(r"(?:\w[\w.-]*/)*\w[\w.-]*\.gguf", f)
+                            for f in files)
+                    and len({f.rpartition("/")[2] for f in files}) == len(files)
+                    and all(isinstance(source[k], str) and re.fullmatch(r"[\w-][\w.-]*", source[k])
+                            for k in ("renderer", "parser", "tokenizer") if k in source))
         native_keys = {"model", "sha256", "renderer", "parser"}
         draft_keys = {"draft_model", "draft_sha256"}
         projector_keys = {"projector_model", "projector_sha256"}

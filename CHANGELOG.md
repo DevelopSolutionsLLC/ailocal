@@ -2,6 +2,18 @@
 
 Release policy and the meaning of each bump: [docs/maintenance.md](docs/maintenance.md#releasing).
 
+## v0.21.0 (2026-12-30, minor) — MLX models built from original weights
+
+### Added
+
+- A profile can build an MLX model on the Mac from pinned original weights: `source` takes `repository`, `revision`, `quantize`, `renderer` and `parser` (#269). On a 64 GB M3 Max, Qwen4 35B built this way writes prose after a 41K-token prompt at 80 tokens/s against 53 for the GGUF and returns to an unloaded conversation in 4 s against 53 s, but it recalled 17 of 22 facts 224K tokens deep against 22 of 22. Shipped profiles still select the GGUF, which recalls more and needs no 114 GB download. The installer stops before downloading when the disk cannot hold the originals and the result, and keeps checked originals after a failed import.
+- A profile can pin a model whose GGUF comes in several files: `source` takes `repository`, `revision`, `files`, `renderer` and `parser` (#270).
+
+### Fixed
+
+- Codex and VS Code no longer offer the thinking level `medium` for a Qwen4 model, which reads it as `high` (#267). Codex starts such a model at `high`. A change of level during a session makes the model read the whole conversation again.
+- Codex waits 15 minutes for a silent answer, as long as the proxy, not 10 (#267). A nearly full 384K window took 9 minutes to read.
+
 ## v0.20.0 (2026-12-30, minor) — Qwen4 for the 128 GB unrestricted role, and readable model names
 
 ### Changed

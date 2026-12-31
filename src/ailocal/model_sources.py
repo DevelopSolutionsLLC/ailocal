@@ -1,7 +1,9 @@
 """Provision reviewed model assets through Ollama's native import interfaces.
 
 GGUF recipes use Ollama's pull/create with a pinned weight hash; draft heads
-and projectors are pinned the same way. No model weights are rewritten.
+and projectors are pinned the same way. A pinned snapshot is either GGUF files,
+imported as they are, or original weights that `ollama create` quantizes; no
+other recipe rewrites weights.
 """
 from __future__ import annotations
 
@@ -64,7 +66,7 @@ def _valid(path: Path, entry: dict) -> bool:
     return digest.hexdigest() == (lfs["sha256"] if lfs else entry["blobId"])
 
 
-def fetch(source: dict, *, timeout: int = 900) -> Path:
+def fetch(source: dict, *, timeout: int = 4 * 3600) -> Path:
     """Cache a commit-pinned snapshot with size and Git/LFS digest checks."""
     repo, revision = source["repository"], source["revision"]
     root = policy.state_root() / "model-sources" / revision
@@ -82,13 +84,36 @@ def fetch(source: dict, *, timeout: int = 900) -> Path:
     metadata = json.loads(raw)
     if metadata["sha"] != revision:
         raise ValueError("model source revision mismatch")
-    weights = False
+    top = {entry["rfilename"] for entry in metadata["siblings"]}
+    folder = source.get("tokenizer", "") + "/"
+    chosen = source.get("files")
+    if chosen and not set(chosen) <= top:
+        raise ValueError("model source lacks a file that the profile names")
+    wanted = []
     for entry in metadata["siblings"]:
-        name = entry["rfilename"]
-        if Path(name).name != name or not (
-                name.endswith((".json", ".safetensors", ".jinja", ".txt")) or name == "LICENSE"):
+        remote = name = entry["rfilename"]
+        if chosen:
+            if remote in chosen:
+                wanted.append((remote, Path(remote).name, entry))
             continue
-        weights |= name.endswith(".safetensors")
+        # A publisher may keep the tokenizer Ollama reads in a subfolder.
+        if folder != "/" and remote.startswith(folder) and remote[len(folder):] not in top:
+            name = remote[len(folder):]
+        if Path(name).name == name and (
+                name.endswith((".json", ".safetensors", ".jinja", ".txt")) or name == "LICENSE"):
+            wanted.append((remote, name, entry))
+    total = sum(entry["size"] for _, _, entry in wanted)
+    held = sum(entry["size"] for _, name, entry in wanted
+               if (root / name).is_file() and (root / name).stat().st_size == entry["size"])
+    # The originals stay until the import ends; mxfp8 is about half their size.
+    need = total - held + (total * 6 // 10 if "quantize" in source else total)
+    free = shutil.disk_usage(root).free
+    if free < need:
+        print(f"  {repo} needs {need / 1e9:.0f} GB free during the import; {free / 1e9:.0f} GB is free", flush=True)
+        raise OSError("not enough disk space for the import")
+    weights = False
+    for remote, name, entry in wanted:
+        weights |= name.endswith((".safetensors", ".gguf"))
         path = root / name
         if _valid(path, entry):
             continue
@@ -97,7 +122,7 @@ def fetch(source: dict, *, timeout: int = 900) -> Path:
         written, reported = 0, time.monotonic()
         try:
             with urllib.request.urlopen(
-                    f"https://huggingface.co/{repo}/resolve/{revision}/{name}",
+                    f"https://huggingface.co/{repo}/resolve/{revision}/{remote}",
                     timeout=remaining()) as response, temporary.open("wb") as stream:
                 while chunk := response.read(4 * 1024 * 1024):
                     remaining()
@@ -111,8 +136,8 @@ def fetch(source: dict, *, timeout: int = 900) -> Path:
             temporary.replace(path)
         finally:
             temporary.unlink(missing_ok=True)
-    if not weights or not (root / "config.json").is_file():
-        raise ValueError("model source lacks Safetensors weights or config")
+    if not weights or not chosen and not (root / "config.json").is_file():
+        raise ValueError("model source lacks weights or config")
     return root
 
 
@@ -297,6 +322,44 @@ def _native(model: str, source: dict) -> bool:
     return verify_load(model)
 
 
+def _report_kept(source: dict) -> None:
+    """Name the originals a failed import leaves for the next attempt."""
+    root = policy.state_root() / "model-sources" / source.get("revision", "none")
+    size = sum(f.stat().st_size for f in root.iterdir()) if root.is_dir() else 0
+    if size:
+        print(f"  {root} keeps {size / 1e9:.1f} GB of originals for the next `ailocal install`; "
+              "delete that folder to give up on this model", flush=True)
+
+
+def _import_snapshot(model: str, source: dict, root: Path) -> bool:
+    """Import a checked snapshot and confirm that the daemon serves it."""
+    text, convert = f'FROM "{root}"\n', []
+    if "files" in source:
+        text = "".join(f'FROM "{root / Path(name).name}"\n' for name in source["files"])
+    if "quantize" in source:
+        text += "TEMPLATE {{ .Prompt }}\n"
+        convert = ["-q", source["quantize"]]
+    if "renderer" in source:
+        text += f"RENDERER {source['renderer']}\nPARSER {source['parser']}\n"
+    modelfile = root / "Modelfile"
+    modelfile.write_text(text, encoding="utf-8")
+    # The client writes the import itself, so it needs the daemon's store.
+    if subprocess.run([policy.ollama_binary(), "create", model, *convert, "-f", str(modelfile)],
+                      env=dict(os.environ, OLLAMA_MODELS=str(policy.ollama_model_store())),
+                      timeout=1800).returncode:
+        return False
+    # A receipt without a digest never matches: the next install starts over.
+    if _digest(model) is None:
+        print("  Imported model is not visible to the serving daemon", flush=True)
+        return False
+    if "renderer" in source:
+        _, raw = http_fetch(f"{policy.ollama_url().rstrip('/')}/api/show", payload={"model": model}, timeout=60)
+        shown = json.loads(raw)
+        if (shown.get("renderer"), shown.get("parser")) != (source["renderer"], source["parser"]):
+            raise ValueError("the import did not keep its renderer and parser")
+    return verify_load(model)
+
+
 def install(model: str, source: dict) -> bool:
     try:
         if "model" in source:
@@ -305,18 +368,8 @@ def install(model: str, source: dict) -> bool:
             _record(model, source)
             return True
         root = fetch(source)
-        modelfile = root / "Modelfile"
-        modelfile.write_text(f'FROM "{root}"\n', encoding="utf-8")
-        binary = policy.ollama_binary()
-        if subprocess.run([binary, "create", model, "-f", str(modelfile)],
-                          env=dict(os.environ, OLLAMA_MODELS=str(policy.ollama_model_store())),
-                          timeout=180).returncode:
-            return False
-        if subprocess.run([binary, "show", model], capture_output=True,
-                          timeout=15).returncode:
-            print("  Imported model is not visible to the serving daemon", flush=True)
-            return False
-        if not verify_load(model):
+        if not _import_snapshot(model, source, root):
+            _report_kept(source)
             return False
         _record(model, source)
         # Ollama owns the blobs; a second copy would double small-tier disk use.
@@ -325,4 +378,5 @@ def install(model: str, source: dict) -> bool:
     except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
         print(f"  Model source installation failed ({type(error).__name__}); "
               "no alternate model was selected", flush=True)
+        _report_kept(source)
         return False
