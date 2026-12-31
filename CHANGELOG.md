@@ -2,6 +2,12 @@
 
 Release policy and the meaning of each bump: [docs/maintenance.md](docs/maintenance.md#releasing).
 
+## Unreleased
+
+### Changed
+
+- `ailocal clients` installs OpenCode 2.6.7 (published 2026-12-22) in place of 2.6.1 (#231), and `opencode-local` requires it. An installed 2.6.1 moves to it at the next `ailocal start`.
+
 ## v0.24.0 (2026-12-31, minor) — Splash can serve the large models
 
 ### Added

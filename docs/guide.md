@@ -14,7 +14,7 @@ Setup authenticates `/v1/models` and `/model/info`, requires an `ailocal-primary
 |---|---|---|---|
 | `codex-local` | 0.177.4 or newer | all of Codex's | kept in `remote/codex` |
 | `claude-local` | 2.1.346 or newer | all of Claude Code's | kept in `remote/claude`; project `.claude/settings.json` files are not loaded |
-| `opencode-local` | exactly 2.6.1, downloaded by `ailocal clients` | none, or `run 'prompt'` | temporary, deleted at exit |
+| `opencode-local` | exactly 2.6.7, downloaded by `ailocal clients` | none, or `run 'prompt'` | temporary, deleted at exit |
 
 Every session starts on `ailocal-primary`; choose another model with `--model` or `/model`. Machine-managed Codex or Claude policy outranks the launcher, and OpenCode refuses to start where such policy exists.
 
