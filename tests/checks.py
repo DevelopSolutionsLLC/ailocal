@@ -241,7 +241,8 @@ def managed_ollama() -> None:
             patch.object(H, "command_output", lsof_ps):
         got["models dir"] = H._models_dir()
     want["models dir"] = "/daemon"
-    misreported = outdated_tools()
+    with patch.object(P, "uses_ollama", return_value=True):
+        misreported = outdated_tools()
     check(got == want and not misreported,
           "only the selected Ollama binary listening on 11434 passes, anything else fails with `ailocal install`, "
           "as does a cask Ollama whose watcher is missing, of another release or not loaded, "

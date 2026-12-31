@@ -8,7 +8,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from harness import unittest_main  # first: puts this checkout's src/ ahead of any installed ailocal
-from ailocal import audit, completion, engine_runtime, environment, generation, install, model_sources, policy, runtime
+from ailocal import audit, completion, engine_runtime, environment, generation, install, model_sources, policy, runtime, splash
 
 SOURCE = {"repository": "o/c", "revision": "c" * 40, "files": ["c.gguf"]}
 
@@ -133,6 +133,11 @@ class Completion(unittest.TestCase):
             install.cmd_install(["--ollama-patch", policy.ollama_patch_spec()["id"]])
         roles["completion"]["engine"] = "llama-server"
         policy.require_ollama_for_its_roles()
+        with patch.object(splash, "install", side_effect=engine_runtime.EngineError("disk full")), \
+                patch.object(completion, "install") as other, patch.object(policy, "weights_root", return_value=self.box), \
+                patch.object(runtime, "start_engines", return_value=["Splash is not serving"]):
+            self.assertEqual(install._install_engines(), ["disk full", "Splash is not serving"])
+        self.assertTrue(other.called, "a failed engine must not keep the other from its new command")
         live = {"ollama": None, "images": {}}
         self.assertFalse([pin.name for pin in audit.pins(lambda: live) if "ollama" in pin.name])
         out = io.StringIO()

@@ -220,8 +220,6 @@ def install() -> None:
     _install_draft()
     for role in roles().values():
         model_sources.store(role["source"])
-    for server in SERVERS:
-        shutil.rmtree(server.home / "weights", ignore_errors=True)      # 0.24.0 linked them here.
     ok("Splash weights present")
 
 
@@ -301,6 +299,8 @@ def start() -> None:
     engine_runtime.prune("splash", runtime_dir())
     if failed:
         raise EngineError("; ".join(failed))
+    for server in SERVERS:      # Links of 0.24.0, which its servers reload from.
+        shutil.rmtree(server.home / "weights", ignore_errors=True)
 
 
 def remove() -> None:

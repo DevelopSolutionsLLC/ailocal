@@ -131,7 +131,14 @@ class Splash(unittest.TestCase):
         self.assertTrue(weights.samefile(blobs / f"sha256-{digest[held]}"))
         self.assertEqual((asked, (weights.parent / damaged).read_bytes()), ([damaged, absent], body[damaged]))
         self.assertEqual((blobs / f"sha256-{digest[damaged]}").read_bytes()[:1], b"x", "Ollama's file is not written to")
+        (self.box / "weights/.DS_Store").touch()
         self.assertEqual(model_sources.unused([source]), [self.box / "weights/old"])
+        for blob in blobs.iterdir():
+            blob.unlink()
+        weights.unlink()
+        with contextlib.redirect_stdout(io.StringIO()):
+            model_sources.store(source)
+        self.assertEqual(asked[2:], [held], "what the store still has is not fetched again")
         # The longest keep_alive of a server's roles counts.
         served = {"primary": {**role(keep_alive="90m", source=source), "model": "m", "total_context": 9},
                   "fast": {**role(keep_alive="1h", source=source), "model": "m", "total_context": 5}}
@@ -234,7 +241,11 @@ class Splash(unittest.TestCase):
                     error = str(raised)
             return did, error, [name for name, agent in agents.items() if agent.exists()]
         both = ["cyber", "main"]
+        (old := MAIN.home / "weights").mkdir(parents=True)
+        start(["cyber"], busy=["cyber"])
+        self.assertTrue(old.exists(), "a server of 0.24.0 that stays reloads from here")
         self.assertEqual(start(both), ([], None, both))
+        self.assertFalse(old.exists())
         self.assertEqual(start([]), (["launch cyber", "free cyber", "launch main"], None, both), "one loads at a time")
         did, error, stay = start(both, health=503)
         self.assertEqual((did, stay), ([], both), "a restart would end the requests of a server short of memory")

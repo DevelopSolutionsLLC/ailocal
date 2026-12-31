@@ -194,7 +194,7 @@ With both large models on Splash, a Mac needs Ollama only for autocomplete and f
 
 3. Add `AILOCAL_OLLAMA=off` to `~/.config/ailocal/.env.local` and run `ailocal install`. The Ollama program and its models stay on disk until you delete them.
 
-To go back to Ollama, delete the `AILOCAL_OLLAMA` line and the `engine` lines, add `"renderer" = "qwen4", "parser" = "qwen4"` to each `source`, and run `ailocal install`. It deletes Splash, its draft model and llama-server, and names the folder with the unused weights.
+To go back to Ollama, delete the `AILOCAL_OLLAMA` line and the `engine` lines, add `"renderer" = "qwen4", "parser" = "qwen4"` to the `source` of each large model, delete the `source` line of `[completion]`, and run `ailocal install`. It deletes Splash, its draft model and llama-server, and names the folder with the unused weights.
 
 The patched Ollama runtime is built only for `--ollama-patch` or a role that declares it, and needs Go and Xcode's command-line tools; no shipped profile requires it.
 

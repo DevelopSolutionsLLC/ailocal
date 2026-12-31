@@ -676,9 +676,12 @@ def _dashboard() -> None:
     print(bar)
 
     hdr("Services")
-    (ok if _get(f"{OLLAMA}/api/tags") else bad)(
-        f"Ollama        {OLLAMA}" if _get(f"{OLLAMA}/api/tags")
-        else "Ollama        unreachable")
+    if not policy.uses_ollama():
+        dim("Ollama        turned off (AILOCAL_OLLAMA)")
+    elif _get(f"{OLLAMA}/api/tags"):
+        ok(f"Ollama        {OLLAMA}")
+    else:
+        bad("Ollama        unreachable")
     names = _docker("ps", "--format", "{{.Names}}").splitlines()
     if litellm in names:
         health = _docker("inspect", litellm, "--format", "{{.State.Health.Status}}")

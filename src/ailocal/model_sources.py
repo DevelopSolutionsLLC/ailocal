@@ -69,19 +69,20 @@ def _valid(path: Path, entry: dict) -> bool:
     return digest.hexdigest() == (lfs["sha256"] if lfs else entry["blobId"])
 
 
-def _ollama_blob(entry: dict) -> Path | None:
-    """Return the file in Ollama's store that claims to be this one, or None."""
+def _local_copy(revision: str, name: str, entry: dict) -> Path | None:
+    """Return the file in either store that claims to be this one, or None."""
     blob = policy.ollama_model_store() / "blobs" / ("sha256-" + (entry.get("lfs") or {}).get("sha256", "none"))
-    try:
-        return blob if blob.stat().st_size == entry["size"] else None
-    except OSError:
-        return None
+    for path in (policy.weights_root() / revision / name, blob):
+        with contextlib.suppress(OSError):
+            if path.stat().st_size == entry["size"]:
+                return path
+    return None
 
 
 def fetch(source: dict, *, timeout: int = 4 * 3600, imported: bool = True) -> Path:
     """Cache a commit-pinned snapshot with size and Git/LFS digest checks.
 
-    A file that Ollama's store has is linked, not downloaded. `imported` keeps
+    A file that this Mac has already is linked, not fetched. `imported` keeps
     room for the second copy that an import writes.
     """
     repo, revision = source["repository"], source["revision"]
@@ -120,9 +121,9 @@ def fetch(source: dict, *, timeout: int = 4 * 3600, imported: bool = True) -> Pa
             wanted.append((remote, name, entry))
     total = sum(entry["size"] for _, _, entry in wanted)
     for _, name, entry in wanted:
-        if not (root / name).exists() and (blob := _ollama_blob(entry)):
+        if not (root / name).exists() and (copy := _local_copy(revision, name, entry)):
             with contextlib.suppress(OSError):      # On another volume it is downloaded.
-                os.link(blob, root / name)
+                os.link(copy, root / name)
     held = sum(entry["size"] for _, name, entry in wanted
                if (root / name).is_file() and (root / name).stat().st_size == entry["size"])
     # The originals stay until the import ends; mxfp8 is about half their size.
@@ -179,14 +180,16 @@ def store(source: dict) -> None:
     fetched = fetch(source, imported=False)
     for path in _stored_paths(source):
         path.parent.mkdir(parents=True, exist_ok=True)
-        shutil.move(fetched / path.name, path)
+        # A move to another volume copies; only a whole file gets the name.
+        shutil.move(fetched / path.name, path.with_name(path.name + ".partial"))
+        path.with_name(path.name + ".partial").replace(path)
     shutil.rmtree(fetched)
 
 
 def unused(kept: list[dict]) -> list[Path]:
     """Return the stored revisions that no source in `kept` names."""
     names, root = {source["revision"] for source in kept}, policy.weights_root()
-    return sorted(folder for folder in root.iterdir() if folder.name not in names) if root.is_dir() else []
+    return sorted(folder for folder in root.iterdir() if folder.is_dir() and folder.name not in names) if root.is_dir() else []
 
 
 def _receipts() -> Path:

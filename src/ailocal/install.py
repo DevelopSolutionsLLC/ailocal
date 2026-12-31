@@ -771,6 +771,9 @@ def remove_login_agents() -> None:
 
 def remove_ollama_agents() -> None:
     """Remove Ollama's agents and their session environment, not its models."""
+    # With Ollama off and no agent left, the environment is an operator's own.
+    if not policy.uses_ollama() and not any((LA_DIR / f"{label}.plist").exists() for label in AGENTS + RETIRED_AGENTS):
+        return
     for label in AGENTS + RETIRED_AGENTS:
         _bootout(label)
         if (plist := LA_DIR / f"{label}.plist").exists():
@@ -1450,6 +1453,24 @@ def _set_up_ollama(requested_patch: str | None) -> int:
     return 0
 
 
+def _install_engines() -> list[str]:
+    """Install and start the engines beside Ollama; return what failed.
+
+    They start after a failure too, so a server never keeps an old command.
+    """
+    from . import completion, model_sources, splash
+    problems = []
+    for engine in (splash, completion):
+        try:
+            engine.install()
+        except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
+            problems.append(str(error))
+    for folder in model_sources.unused([cfg["source"] for cfg in policy.effective_summary()["roles"].values()
+                                        if cfg["engine"] != "ollama" and cfg.get("source")]):
+        warn(f"no role uses the weights in {folder}; delete the folder if you do not need them")
+    return problems + runtime.start_engines()
+
+
 def cmd_install(argv: list[str]) -> int:
     if {"-h", "--help"} & set(argv):
         print(USAGE)
@@ -1532,9 +1553,7 @@ def cmd_install(argv: list[str]) -> int:
 
     if not policy.uses_ollama():
         step("Ollama is turned off (AILOCAL_OLLAMA)")
-        # Later runs must not clear the environment of an operator's own Ollama.
-        if any((LA_DIR / f"{label}.plist").exists() for label in AGENTS + RETIRED_AGENTS):
-            remove_ollama_agents()
+        remove_ollama_agents()
         ok("its models stay on disk")
     elif _set_up_ollama(requested_patch):
         return 1
@@ -1563,16 +1582,7 @@ def cmd_install(argv: list[str]) -> int:
         step("Model installation needs attention")
         return 1
 
-    from . import completion, model_sources, splash
-    try:
-        splash.install()
-        completion.install()
-        for folder in model_sources.unused([cfg["source"] for cfg in policy.effective_summary()["roles"].values()
-                                            if cfg["engine"] != "ollama" and cfg.get("source")]):
-            warn(f"no role uses the weights in {folder}; delete the folder if you do not need them")
-        problems = runtime.start_engines()
-    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
-        problems = [str(error)]
+    problems = _install_engines()
     if problems:
         warn(f"{'; '.join(problems)}. The roles it serves answer with an error until it does")
         return 1

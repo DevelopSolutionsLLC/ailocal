@@ -122,7 +122,8 @@ with tempfile.TemporaryDirectory() as tmp:
                "=>\texample.org/fork\tv1.0.1\th1:c=\n" + "dep\tgolang.org/x/pad\tv0.1.0\th1:d=\n" * 20)
     binary = go_binary(Path(tmp) / "ollama", "go1.26.11", MODINFO)
     live = {"ollama": "0.40.22", "ollama_binary": binary, "images": {}}
-    with mock.patch.object(services, "declared_images", lambda: []):
+    with mock.patch.object(services, "declared_images", lambda: []), \
+            mock.patch("ailocal.policy.uses_ollama", return_value=True):
         linked = [p for p in audit.pins(lambda: live) if p.declared_in.endswith(" (linked)")]
         missing = [p for p in audit.pins(lambda: {**live, "ollama_binary": str(Path(tmp) / "absent")})
                    if "linked" in p.declared_in]
