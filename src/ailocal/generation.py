@@ -17,7 +17,7 @@ from collections.abc import Sequence
 from datetime import datetime, timezone
 from pathlib import Path
 
-from ailocal import policy as _pc, runtime, splash
+from ailocal import completion, engine_runtime, policy as _pc, runtime, splash
 from ailocal.guidance import render as render_guidance
 from ailocal.report import dim, ok, step, warn  # noqa: F401
 
@@ -196,26 +196,45 @@ def _splash_params(role: str, info: dict) -> list[str]:
     `custom_openai` sends chat, Responses and Messages requests alike to chat
     completions. With `openai`, LiteLLM 1.114.2 sent the last two to /responses
     without the role's output limit and presence_penalty.
+
+    No `extra_body`: its values win over the client's, and a client that sends
+    its own replaces the whole block, which turned thinking on (#282).
     """
-    body = {name: info[key] for key, name in (("top_k", "top_k"), ("min_p", "min_p"),
-                                              ("repeat_penalty", "repetition_penalty"))
-            if info.get(key) not in (None, "")}
+    own = {}
     # reasoning_router adds Ollama's `think` when a client sends an effort.
     dropped = ["think"]
     if not info.get("reasoning"):
         dropped += ["thinking", "reasoning_effort"]
-        body["chat_template_kwargs"] = {"enable_thinking": False}
+        own["chat_template_kwargs"] = {"enable_thinking": False}
     return [
         f"      model: custom_openai/{backend_of(info)}",
         f"      api_base: {splash.server_of(role).container_url}",
-        f"      api_key: os.environ/{splash.KEY}",
-        *(f"      {key}: {info[key]}" for key in ("temperature", "top_p", "presence_penalty")
-          if info.get(key) not in (None, "")),
+        f"      api_key: os.environ/{engine_runtime.KEY}",
+        *(f"      {name}: {info[key]}" for key, name in (
+            *((same, same) for same in ("temperature", "top_p", "top_k", "min_p", "presence_penalty")),
+            ("repeat_penalty", "repetition_penalty")) if info.get(key) not in (None, "")),
         *([f"      stop: {json.dumps(info['stop'])}"] if info.get("stop") else []),
         f"      max_tokens: {_geom(info)['max_output']}",
         *(['      allowed_openai_params: ["reasoning_effort"]'] if info.get("reasoning") else []),
         f"      additional_drop_params: {json.dumps(dropped)}",
-        f"      extra_body: {json.dumps(body)}",
+        *(f"      {key}: {json.dumps(value)}" for key, value in own.items()),
+    ]
+
+
+def _llama_params(info: dict) -> list[str]:
+    """Return the litellm_params that call llama-server for autocomplete.
+
+    `openai`, because the model_room hook takes `custom_openai` for Splash.
+    """
+    return [
+        f"      model: openai/{backend_of(info)}",
+        f"      api_base: {completion.CONTAINER_URL}",
+        f"      api_key: os.environ/{engine_runtime.KEY}",
+        *(f"      {key}: {info[key]}" for key in ("temperature", "top_p", "top_k", "min_p", "repeat_penalty")
+          if info.get(key) not in (None, "")),
+        *([f"      stop: {json.dumps(info['stop'])}"] if info.get("stop") else []),
+        f"      max_tokens: {_geom(info)['max_output']}",
+        '      additional_drop_params: ["think", "thinking", "reasoning_effort"]',
     ]
 
 
@@ -232,7 +251,8 @@ def gen_role_block(role: str, info: dict) -> str:
         raise SystemExit(f"invalid geometry: {role} declares no max_output")
 
     params = [f"  - model_name: {mn(role)}", f"    litellm_params:",
-              *(_splash_params(role, info) if info.get("engine") == "splash" else _ollama_params(info))]
+              *{"splash": lambda: _splash_params(role, info), "llama-server": lambda: _llama_params(info)}.get(
+                  info.get("engine", ""), lambda: _ollama_params(info))()]
 
     mi = [
         f"    model_info:",
@@ -301,6 +321,8 @@ def gen_ollama_block() -> str:
 
     A pass-through target cannot append a path to an os.environ/ reference.
     """
+    if not _pc.uses_ollama():
+        return f"{OP_BEGIN}\n{OP_END}\n"
     base = ollama_url()
     lines = [OP_BEGIN, "  pass_through_endpoints:"]
     for name, method in OLLAMA_ROUTES:
@@ -895,6 +917,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     tier = resolve_tier(tier)          # fail-closed; never an implicit default
     path = profile_path(tier=tier)
     step(f"Reading {path.relative_to(_pc.config_root())} + profiles/clients.toml")
+    _pc.require_ollama_for_its_roles()
     models = load_models_yaml(path)
     clients = load_clients_yaml()
     for role, info in models.items():

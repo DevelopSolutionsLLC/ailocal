@@ -550,20 +550,21 @@ OLLAMA_APP = Path("/Applications/Ollama.app")
 def require_prerequisites() -> None:
     """Refuse to install onto a machine that cannot run the result."""
     step("Prerequisites")
-    missing = [(label, how) for cmd, label, how in PREREQUISITES if not _has(cmd)]
+    needed = [entry for entry in PREREQUISITES if entry[0] != "ollama" or policy.uses_ollama()]
+    missing = [(label, how) for cmd, label, how in needed if not _has(cmd)]
     if missing:
         print("  This machine is missing:")
         for label, how in missing:
             print(f"    - {label:16} {how}")
         raise SystemExit("\n  Install those, then re-run ailocal install.")
-    if OLLAMA_APP.exists():
+    if OLLAMA_APP.exists() and policy.uses_ollama():
         raise SystemExit(f"  {OLLAMA_APP} competes with the managed server for :11434.\n"
                          "    brew uninstall --cask ollama-app   # or move it to the Trash; "
                          "then re-run ailocal install")
     if _run("docker", "ps", capture=True).returncode:
         raise SystemExit("  Docker is installed but the daemon is not responding.\n"
                          "    open -a Docker      # then re-run ailocal install")
-    ok(f"{', '.join(label for _, label, _ in PREREQUISITES)} present, Docker running")
+    ok(f"{', '.join(label for _, label, _ in needed)} present, Docker running")
 
 
 def _wait(predicate: Callable[[], bool], attempts: int, delay: float) -> bool:
@@ -756,6 +757,23 @@ def remove_login_agents() -> None:
     Reached from `ailocal teardown`; each is something install created.
     """
     step("Removing ailocal startup LaunchAgents")
+    remove_ollama_agents()
+    if LOG_DIR.exists():
+        shutil.rmtree(LOG_DIR, ignore_errors=True)
+        ok(f"removed {LOG_DIR}")
+    _clear_legacy_app_override()
+    for line in prune_owned_runtimes():
+        print(f"  {line}")
+    from . import completion, splash
+    splash.remove()
+    completion.remove()
+
+
+def remove_ollama_agents() -> None:
+    """Remove Ollama's agents and their session environment, not its models."""
+    # With Ollama off and no agent left, the environment is an operator's own.
+    if not policy.uses_ollama() and not any((LA_DIR / f"{label}.plist").exists() for label in AGENTS + RETIRED_AGENTS):
+        return
     for label in AGENTS + RETIRED_AGENTS:
         _bootout(label)
         if (plist := LA_DIR / f"{label}.plist").exists():
@@ -764,14 +782,6 @@ def remove_login_agents() -> None:
     for key in sorted(set(OLLAMA_ENV) | {"OLLAMA_NUM_PARALLEL"}):
         _run("launchctl", "unsetenv", key, capture=True, timeout=5)
     ok("cleared the OLLAMA_* session environment com.ailocal.ollama-env published")
-    if LOG_DIR.exists():
-        shutil.rmtree(LOG_DIR, ignore_errors=True)
-        ok(f"removed {LOG_DIR}")
-    _clear_legacy_app_override()
-    for line in prune_owned_runtimes():
-        print(f"  {line}")
-    from . import splash
-    splash.remove()
 
 
 def prune_owned_runtimes() -> list[str]:
@@ -954,24 +964,25 @@ def _installed_models() -> dict:
 
 
 def pull_models() -> int:
-    """Pull the active tier's enabled models, deduped, minus what is on disk."""
+    """Pull the enabled models that Ollama serves, minus what is on disk."""
+    roles = {name: cfg for name, cfg in policy.effective_summary()["roles"].items()
+             if cfg.get("enabled", True) and cfg["engine"] == "ollama"}
+    if not roles:
+        ok("no role is served by Ollama; it needs no model")
+        return 0
     binary = policy.ollama_binary()
     if not command_output(binary, "list"):
         raise SystemExit("  Ollama daemon is not responding.\n"
                          f"    launchctl kickstart -k gui/{os.getuid()}/com.ailocal.ollama")
 
-    roles = policy.effective_summary()["roles"]
     wanted: dict[str, list[str]] = {}
     sources = {}
-    # A load check would put a second copy beside the one Splash holds.
-    on_ollama = {cfg["model"] for cfg in roles.values() if cfg.get("engine", "ollama") == "ollama"}
     for cap, cfg in sorted(roles.items()):
-        if cfg.get("enabled", True):
-            wanted.setdefault(cfg["model"], []).append(cap)
-            if cfg.get("source"):
-                if cfg["model"] in sources and sources[cfg["model"]] != cfg["source"]:
-                    raise SystemExit("conflicting source declarations for one model")
-                sources[cfg["model"]] = cfg["source"]
+        wanted.setdefault(cfg["model"], []).append(cap)
+        if cfg.get("source"):
+            if cfg["model"] in sources and sources[cfg["model"]] != cfg["source"]:
+                raise SystemExit("conflicting source declarations for one model")
+            sources[cfg["model"]] = cfg["source"]
 
     from .model_sources import current
     have = _installed_models()
@@ -983,7 +994,7 @@ def pull_models() -> int:
                 return gb, tag not in sources or current(tag, sources[tag])
         return 0.0, False
 
-    step("Model set for this profile")
+    step("Models that Ollama serves for this profile")
     present_gb = need_gb = 0.0
     for tag, users in sorted(wanted.items()):
         gb, present = size_of(tag)
@@ -1008,19 +1019,18 @@ def pull_models() -> int:
         if size_of(tag)[1]:
             # A second load would evict it from under the session using it.
             in_use = tag in loaded()
-            succeeded = in_use or tag not in on_ollama or verify_load(tag)
+            succeeded = in_use or verify_load(tag)
             if succeeded:
-                state = "in use" if in_use else "load checked" if tag in on_ollama else "served by Splash"
-                ok(f"{tag}  (already installed; {state})")
+                ok(f"{tag}  (already installed; {'in use' if in_use else 'load checked'})")
         else:
             if tag in sources:
                 from .model_sources import install as import_model
-                succeeded = import_model(tag, sources[tag], check=tag in on_ollama)
+                succeeded = import_model(tag, sources[tag])
             else:
                 succeeded = (_run(binary, "pull", tag).returncode == 0
                              and verify_load(tag))
             if succeeded:
-                ok(f"{tag}  installed; {'load checked' if tag in on_ollama else 'served by Splash'}")
+                ok(f"{tag}  installed; load checked")
         if not succeeded:
             warn(f"{tag}  installation incomplete")
             failed = True
@@ -1252,29 +1262,8 @@ def client_audit() -> list:
     return out + _vscode_findings()
 
 
-def audit() -> list:
-    """Return read-only CheckResults; `detail` is the path cleanup acts on."""
-    from .checks import CheckResult, SKIP, WARN, passed
-
-    results: list = []
-
-    def flag(klass: str, item: str, location: str | Path, action: str) -> None:
-        results.append(CheckResult(klass.lower(), WARN, f"{klass} {item}",
-                                   str(location), action))
-
-    def fine(summary: str) -> None:
-        results.append(passed("install", summary))
-
-    def note(summary: str) -> None:
-        results.append(CheckResult("install", SKIP, summary))
-
-    cfg = policy.deployed_client_root()
-    configure = cfg / "configure.zsh"
-    if configure.is_file() and "CLAUDE_CONFIG_DIR" in configure.read_text():
-        fine("isolation  configure.zsh sets CLAUDE_CONFIG_DIR")
-    else:
-        flag("DUPLICATE", "claude-local may share the cloud config root", configure,
-             "re-run ailocal clients claude")
+def _audit_ollama(flag: Callable[..., None], fine: Callable[[str], None], note: Callable[[str], None]) -> str:
+    """Report Ollama's agents and who holds its port; return that pid."""
     for label in ("com.ailocal.ollama", "com.ailocal.ollama-env", "com.ailocal.ollama-watch"):
         plist = LA_DIR / f"{label}.plist"
         if not plist.is_file():
@@ -1301,13 +1290,41 @@ def audit() -> list:
              "a competing Ollama instance", f"kill {holder}, then ailocal install")
     else:
         fine(f"port 11434 owned by the managed LaunchAgent (pid {holder})")
+    return holder
+
+
+def audit() -> list:
+    """Return read-only CheckResults; `detail` is the path cleanup acts on."""
+    from .checks import CheckResult, SKIP, WARN, passed
+
+    results: list = []
+
+    def flag(klass: str, item: str, location: str | Path, action: str) -> None:
+        results.append(CheckResult(klass.lower(), WARN, f"{klass} {item}",
+                                   str(location), action))
+
+    def fine(summary: str) -> None:
+        results.append(passed("install", summary))
+
+    def note(summary: str) -> None:
+        results.append(CheckResult("install", SKIP, summary))
+
+    cfg = policy.deployed_client_root()
+    configure = cfg / "configure.zsh"
+    if configure.is_file() and "CLAUDE_CONFIG_DIR" in configure.read_text():
+        fine("isolation  configure.zsh sets CLAUDE_CONFIG_DIR")
+    else:
+        flag("DUPLICATE", "claude-local may share the cloud config root", configure,
+             "re-run ailocal clients claude")
+    managed = policy.uses_ollama()
+    holder = _audit_ollama(flag, fine, note) if managed else ""
 
     # A removed log dir is invisible elsewhere: the agent writes to an unlinked
     # inode until restarted, so the fix is mkdir and kickstart.
     if not LOG_DIR.is_dir():
         flag("MISSING", "log directory is gone; server output is unreadable",
-             LOG_DIR, f"mkdir -p '{LOG_DIR}' && launchctl kickstart -k "
-                      f"gui/{os.getuid()}/com.ailocal.ollama")
+             LOG_DIR, f"mkdir -p '{LOG_DIR}' && " + (
+                 f"launchctl kickstart -k gui/{os.getuid()}/com.ailocal.ollama" if managed else "ailocal start"))
     elif holder and any(
             "(deleted)" in line and str(LOG_DIR) in line
             for line in command_output("lsof", "-b", "-w", "-p", holder, timeout=15).splitlines()):
@@ -1380,83 +1397,8 @@ def validate_install_args(argv: list[str]) -> None:
         index += 1
 
 
-def cmd_install(argv: list[str]) -> int:
-    if {"-h", "--help"} & set(argv):
-        print(USAGE)
-        return 0
-    runtime.proxy_url()   # refuse a conflicting endpoint before changing anything
-    assume_yes = "--yes" in argv
-    reset = "--reset-config" in argv
-    if "--ollama-patch" in argv and argv.index("--ollama-patch") + 1 == len(argv):
-        raise SystemExit("--ollama-patch requires gemma4-switch-glu or none")
-    requested_patch = _opt(argv, "--ollama-patch")
-    if requested_patch not in (None, "none", policy.ollama_patch_spec()["id"]):
-        raise SystemExit("--ollama-patch requires gemma4-switch-glu or none")
-    if requested_patch is None and policy.ollama_patch_selection() not in (
-            "", policy.ollama_patch_spec()["id"]):
-        raise SystemExit("Unknown AILOCAL_OLLAMA_PATCH; no runtime or service was changed.")
-
-    require_prerequisites()
-
-    step("Installing assets")
-    source = distribution_source()
-    report = provision(source, policy.config_root(), policy.state_root(),
-                       reset=reset)
-    ok(f"shipped assets read in place from {source}")
-    ok(f"config {policy.config_root()}: {len(report['installed'])} file(s)")
-    if report.get("backup"):
-        warn(f"--reset-config replaced your edited files; originals saved to "
-             f"{report['backup']}")
-    for rel in report["preserved"]:
-        dim(f"kept {rel}: yours differs from the shipped default (--reset-config takes that)")
-    for rel in report["absent"]:
-        dim(f"absent {rel} (shipped default you removed)")
-    for rel in report["retired"]:
-        dim(f"retired {rel} (no longer shipped)")
-    migration = migrate_profile_roles(source, policy.config_root())
-    if migration["conflicts"]:
-        raise SystemExit(role_conflict_report(migration["conflicts"]))
-    for tier in migration["migrated"]:
-        ok(f"{tier}.toml: retired role sections collapsed into [primary]"
-           + (f"; dropped [{'], ['.join(migration['dropped'][tier])}]" if migration["dropped"][tier] else ""))
-    for tier in migration["kept_fast"]:
-        dim(f"{tier}.toml keeps your edited [fast]; the shipped profile serves that tier without one")
-    for tier in migration["thinking_off"]:
-        ok(f"{tier}.toml: [primary] thinking off; the shipped tier serves no fast role (ADR 018)")
-    if migration["backup"]:
-        warn(f"original profiles saved to {migration['backup']}; "
-             "`ailocal install --upgrade-models` adopts the shipped role descriptions")
-    names = migrate_selection_names(policy.config_root())
-    for tier, pairs in names["renamed"].items():
-        ok(f"{tier}.toml: " + ", ".join(f"{o} → {n}" for o, n in pairs) + " (the structured name; #93)")
-    if names["backup"]:
-        dim(f"original profiles saved to {names['backup']}")
-    if "--upgrade-models" in argv:
-        upgrade = upgrade_model_defaults(source, policy.config_root())
-        if upgrade["updated"]:
-            ok("model policy upgraded: " + ", ".join(upgrade["updated"]))
-            warn(f"original profiles saved to {upgrade['backup']}")
-        else:
-            ok("model policy already matches shipped defaults")
-
-    step("Detecting hardware profile")
-    ram = _memory_gb()
-    tier = select_tier(_opt(argv, "--profile") or "", assume_yes)
-    required_patch = policy.required_runtime_patch(tier)
-    if required_patch and requested_patch == "none":
-        raise SystemExit("The selected profile requires the patched Ollama runtime. "
-                         "Choose a compatible model/profile before returning to stock Ollama.")
-    if requested_patch is None:
-        if required_patch:
-            requested_patch = required_patch
-        elif policy.ollama_patch_selection():
-            # No enabled role needs the patch: w/o --ollama-patch, go stock.
-            requested_patch = "none"
-            ok("no enabled role needs the patched Ollama runtime; returning to stock Ollama")
-
-    step("Configuring environment")
-    _write_env(assume_yes)
-
+def _set_up_ollama(requested_patch: str | None) -> int:
+    """Run the selected Ollama under launchd; return 1 if it does not serve."""
     # Build/test first: a failed candidate never stops the running runtime.
     candidate_binary = None
     if requested_patch not in (None, "none"):
@@ -1508,6 +1450,113 @@ def cmd_install(argv: list[str]) -> int:
         # Nothing selects a patched runtime; a leftover build has no owner.
         for line in prune_owned_runtimes():
             print(f"  {line}")
+    return 0
+
+
+def _install_engines() -> list[str]:
+    """Install and start the engines beside Ollama; return what failed.
+
+    They start after a failure too, so a server never keeps an old command.
+    """
+    from . import completion, model_sources, splash
+    problems = []
+    for engine in (splash, completion):
+        try:
+            engine.install()
+        except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
+            problems.append(str(error))
+    for folder in model_sources.unused([cfg["source"] for cfg in policy.effective_summary()["roles"].values()
+                                        if cfg["engine"] != "ollama" and cfg.get("source")]):
+        warn(f"no role uses the weights in {folder}; delete the folder if you do not need them")
+    return problems + runtime.start_engines()
+
+
+def cmd_install(argv: list[str]) -> int:
+    if {"-h", "--help"} & set(argv):
+        print(USAGE)
+        return 0
+    runtime.proxy_url()   # refuse a conflicting endpoint before changing anything
+    assume_yes = "--yes" in argv
+    reset = "--reset-config" in argv
+    if "--ollama-patch" in argv and argv.index("--ollama-patch") + 1 == len(argv):
+        raise SystemExit("--ollama-patch requires gemma4-switch-glu or none")
+    requested_patch = _opt(argv, "--ollama-patch")
+    if requested_patch not in (None, "none", policy.ollama_patch_spec()["id"]):
+        raise SystemExit("--ollama-patch requires gemma4-switch-glu or none")
+    if requested_patch not in (None, "none") and not policy.uses_ollama():
+        raise SystemExit("--ollama-patch needs Ollama, which AILOCAL_OLLAMA=off turns off; nothing was changed.")
+    if requested_patch is None and policy.ollama_patch_selection() not in (
+            "", policy.ollama_patch_spec()["id"]):
+        raise SystemExit("Unknown AILOCAL_OLLAMA_PATCH; no runtime or service was changed.")
+
+    require_prerequisites()
+
+    step("Installing assets")
+    source = distribution_source()
+    report = provision(source, policy.config_root(), policy.state_root(),
+                       reset=reset)
+    ok(f"shipped assets read in place from {source}")
+    ok(f"config {policy.config_root()}: {len(report['installed'])} file(s)")
+    if report.get("backup"):
+        warn(f"--reset-config replaced your edited files; originals saved to "
+             f"{report['backup']}")
+    for rel in report["preserved"]:
+        dim(f"kept {rel}: yours differs from the shipped default (--reset-config takes that)")
+    for rel in report["absent"]:
+        dim(f"absent {rel} (shipped default you removed)")
+    for rel in report["retired"]:
+        dim(f"retired {rel} (no longer shipped)")
+    migration = migrate_profile_roles(source, policy.config_root())
+    if migration["conflicts"]:
+        raise SystemExit(role_conflict_report(migration["conflicts"]))
+    for tier in migration["migrated"]:
+        ok(f"{tier}.toml: retired role sections collapsed into [primary]"
+           + (f"; dropped [{'], ['.join(migration['dropped'][tier])}]" if migration["dropped"][tier] else ""))
+    for tier in migration["kept_fast"]:
+        dim(f"{tier}.toml keeps your edited [fast]; the shipped profile serves that tier without one")
+    for tier in migration["thinking_off"]:
+        ok(f"{tier}.toml: [primary] thinking off; the shipped tier serves no fast role (ADR 018)")
+    if migration["backup"]:
+        warn(f"original profiles saved to {migration['backup']}; "
+             "`ailocal install --upgrade-models` adopts the shipped role descriptions")
+    names = migrate_selection_names(policy.config_root())
+    for tier, pairs in names["renamed"].items():
+        ok(f"{tier}.toml: " + ", ".join(f"{o} → {n}" for o, n in pairs) + " (the structured name; #93)")
+    if names["backup"]:
+        dim(f"original profiles saved to {names['backup']}")
+    if "--upgrade-models" in argv:
+        upgrade = upgrade_model_defaults(source, policy.config_root())
+        if upgrade["updated"]:
+            ok("model policy upgraded: " + ", ".join(upgrade["updated"]))
+            warn(f"original profiles saved to {upgrade['backup']}")
+        else:
+            ok("model policy already matches shipped defaults")
+
+    step("Detecting hardware profile")
+    ram = _memory_gb()
+    tier = select_tier(_opt(argv, "--profile") or "", assume_yes)
+    policy.require_ollama_for_its_roles()
+    required_patch = policy.required_runtime_patch(tier)
+    if required_patch and requested_patch == "none":
+        raise SystemExit("The selected profile requires the patched Ollama runtime. "
+                         "Choose a compatible model/profile before returning to stock Ollama.")
+    if requested_patch is None:
+        if required_patch:
+            requested_patch = required_patch
+        elif policy.ollama_patch_selection():
+            # No enabled role needs the patch: w/o --ollama-patch, go stock.
+            requested_patch = "none"
+            ok("no enabled role needs the patched Ollama runtime; returning to stock Ollama")
+
+    step("Configuring environment")
+    _write_env(assume_yes)
+
+    if not policy.uses_ollama():
+        step("Ollama is turned off (AILOCAL_OLLAMA)")
+        remove_ollama_agents()
+        ok("its models stay on disk")
+    elif _set_up_ollama(requested_patch):
+        return 1
 
     # Generate before pulling: the plan renders from the generated artifact.
     step("Generating configuration")
@@ -1533,12 +1582,9 @@ def cmd_install(argv: list[str]) -> int:
         step("Model installation needs attention")
         return 1
 
-    from . import splash
-    try:
-        splash.install()
-        splash.start()
-    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
-        warn(f"Splash is not serving ({error}); its roles answer with an error until it does")
+    problems = _install_engines()
+    if problems:
+        warn(f"{'; '.join(problems)}. The roles it serves answer with an error until it does")
         return 1
 
     # --yes never edits existing user files (~/.zshrc, VS Code, OpenCode's

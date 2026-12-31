@@ -29,6 +29,11 @@ def ollama_runtime_root() -> Path:
             else _xdg("XDG_DATA_HOME", ".local", "share") / "ailocal" / "runtimes")
 
 
+def weights_root() -> Path:
+    """Return where ailocal keeps model files that Ollama does not serve."""
+    return ollama_runtime_root().parent / "weights"
+
+
 def opencode_root() -> Path:
     """Return where ailocal keeps the OpenCode it installed."""
     return ollama_runtime_root().parent / "opencode"
@@ -45,6 +50,29 @@ def ollama_patch_spec() -> dict:
     spec["stop_patch_file"] = root / spec["stop_patch_file"]
     spec["qwen35_patch_file"] = root / spec["qwen35_patch_file"]
     return spec
+
+
+def uses_ollama() -> bool:
+    """Return whether this Mac runs Ollama; `AILOCAL_OLLAMA=off` says no.
+
+    An explicit setting, because apps other than ailocal may use its Ollama.
+    """
+    from . import environment
+    setting = environment.value("AILOCAL_OLLAMA").strip().lower()
+    if setting not in ("", "on", "off"):
+        raise SystemExit(f"AILOCAL_OLLAMA is {setting!r}; it takes on or off")
+    return setting != "off"
+
+
+def require_ollama_for_its_roles() -> None:
+    """Refuse a profile whose roles need the Ollama that is turned off."""
+    if uses_ollama():
+        return
+    needing = [name for name, role in effective_summary()["roles"].items()
+               if role["enabled"] and role["engine"] == "ollama"]
+    if needing:
+        raise SystemExit(f"AILOCAL_OLLAMA=off, but Ollama serves {', '.join(needing)}: give each another `engine`, "
+                         "remove its section, or remove the setting")
 
 
 def ollama_patch_selection() -> str:
@@ -143,7 +171,7 @@ def selection_name_error(name: object) -> str | None:
 LEGACY_CONTEXT_FIELD = "context"
 
 #: Servers a role may name in `engine`; the first serves a role without one.
-ENGINES = ("ollama", "splash")
+ENGINES = ("ollama", "splash", "llama-server")
 
 #: Optional, with their current behaviour when absent:
 #:   engine         -> "ollama"
@@ -489,6 +517,7 @@ def load_profile(tier: str, repo_root: Path | str | None = None) -> dict:
         _validate_role(r, data[r])
     _validate_guidance(data)
     _validate_splash(data)
+    _validate_llama(data)
     return data
 
 
@@ -496,6 +525,11 @@ def splash_roles(data: dict) -> dict[str, dict]:
     """Return the enabled roles that a profile serves through Splash."""
     return {r: data[r] for r in ROLES if r in data and data[r].get("engine") == "splash"
             and data[r].get("enabled", True)}
+
+
+def idle_seconds(idle: str) -> float:
+    """Return a time from `splash_idle_release` in seconds; "off" never ends."""
+    return float("inf") if idle == "off" else int(idle[:-1]) * {"s": 1, "m": 60, "h": 3600}[idle[-1]]
 
 
 def splash_idle_release(keep_alive: object) -> str | None:
@@ -516,13 +550,15 @@ def _validate_splash(data: dict) -> None:
         if not met:
             raise ProfileError(PROFILE_SCHEMA_INVALID, why)
 
-    need("completion" not in roles, "completion.engine must be ollama: Splash does not serve autocomplete")
+    need("completion" not in roles, "completion.engine must be ollama or llama-server: Splash does not serve autocomplete")
     main = [(cfg["active"], cfg.get("source")) for name, cfg in roles.items() if name != "cyber"]
     need(all(held == main[0] for held in main), "primary and fast on Splash must name one model with one source")
     for name, cfg in roles.items():
         source = cfg.get("source") or {}
-        need("files" in source or "model" in source and "draft_model" not in source,
-             f"{name}.source on Splash must name GGUF files without a draft model of its own")
+        heads = [file for file in source.get("files", []) if "mmproj" in file]
+        need(len(heads) <= 1 and len(heads) < len(source.get("files", [])),
+             f"{name}.source on Splash must name a repository, a revision and the GGUF files of one model, "
+             "with at most one mmproj file")
         need(splash_idle_release(cfg.get("keep_alive")),
              f'{name}.keep_alive on Splash must be one duration such as "20m" or "6h", or -1')
     section = data.get("splash")
@@ -536,6 +572,23 @@ def _validate_splash(data: dict) -> None:
     for name in ("max_memory_gb", "reserve_gb"):
         need(type(data["splash"][name]) is int and data["splash"][name] > 0,
              f"splash.{name} must be a positive integer")
+
+
+def _validate_llama(data: dict) -> None:
+    """Refuse llama-server for a chat role, or without the one file it needs."""
+    for name in ROLES:
+        cfg = data.get(name, {})
+        if cfg.get("engine") != "llama-server" or not cfg.get("enabled", True):
+            continue
+        if name != "completion":
+            raise ProfileError(PROFILE_SCHEMA_INVALID, f"{name}.engine must be ollama or splash: ailocal runs "
+                               "llama-server for autocomplete only")
+        if len((cfg.get("source") or {}).get("files", [])) != 1:
+            raise ProfileError(PROFILE_SCHEMA_INVALID,
+                               "completion.source on llama-server must name a repository, a revision and one GGUF file")
+        if not splash_idle_release(cfg.get("keep_alive")):
+            raise ProfileError(PROFILE_SCHEMA_INVALID,
+                               'completion.keep_alive on llama-server must be one duration such as "2h", or -1')
 
 
 def _validate_guidance(data: dict) -> None:
@@ -650,15 +703,16 @@ def _validate_role(role: str, cfg: object) -> None:
         raise ProfileError(PROFILE_SCHEMA_INVALID, f"{role}.stop must be a nonempty string list")
     if source is not None:
         # Original weights need a quantization, and GGUF files their names;
-        # both need Ollama's own chat format.
+        # both need Ollama's own chat format when Ollama serves them.
         snapshot_keys = {"repository", "revision"}
         convert_keys = {"quantize", "renderer", "parser"}
         file_keys = {"files", "renderer", "parser"}
+        bare_keys = {"files"} if cfg.get("engine", ENGINES[0]) != "ollama" else file_keys
         files = source.get("files", []) if isinstance(source, dict) else []
         snapshot = (isinstance(source, dict)
                     and set(source) in (snapshot_keys, snapshot_keys | convert_keys,
                                         snapshot_keys | convert_keys | {"tokenizer"},
-                                        snapshot_keys | file_keys)
+                                        snapshot_keys | file_keys, snapshot_keys | bare_keys)
                     and re.fullmatch(r"[\w.-]+/[\w.-]+", str(source.get("repository", "")))
                     and re.fullmatch(r"[0-9a-f]{40}", str(source.get("revision", "")))
                     and source.get("quantize", "nvfp4") in ("nvfp4", "mxfp8")
@@ -709,8 +763,8 @@ def geometry(context_input: object, max_output: object) -> dict:
         num_predict       = max_output                   -> backend ceiling
         max_input_tokens  = context_input                -> admission
 
-    max_output is the only ceiling that binds; LiteLLM ignores a smaller
-    per-request max_tokens (measured on 1.93.0 and 1.98.0).
+    On Ollama max_output is the only ceiling that binds: a smaller max_tokens
+    in a request is ignored (measured on LiteLLM 1.93.0 and 1.98.0).
     """
     if not isinstance(context_input, int) or context_input <= 0:
         raise ProfileError(ROLE_CONFIG_INVALID, f"context_input={context_input!r}")

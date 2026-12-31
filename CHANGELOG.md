@@ -2,6 +2,25 @@
 
 Release policy and the meaning of each bump: [docs/maintenance.md](docs/maintenance.md#releasing).
 
+## v0.25.0 (2026-12-31, minor) — A Mac with Splash can run without Ollama
+
+### Added
+
+- `AILOCAL_OLLAMA=off` in `.env.local` turns Ollama off for ailocal: install removes its launchd agents, and start, check, audit and update no longer need it (#282). Every enabled role must name another engine. The Ollama program and its models stay on disk. Without the line nothing changes. [The guide](docs/guide.md) has the steps.
+- `[completion]` can name `engine = "llama-server"`, llama.cpp's server at a pinned release, so autocomplete needs no Ollama (#282). For one fill-in-the-middle prompt it wrote the same text as Ollama.
+- `ailocal audit` reads llama.cpp's advisories and compares its numbered build with the range and the fix that each one names.
+- `ailocal check` says when macOS has not ended a failed Splash engine (incoai/splash#1189), and to restart the Mac if that lasts. `ailocal start` leaves such a server alone.
+
+### Changed
+
+- **Breaking:** a role with `engine = "splash"` must name the files of a pinned commit: `source = {"repository", "revision", "files"}`. The form that names an Ollama pull (`"model"`, `"sha256"`) is refused there and works on Ollama as before. ailocal keeps these files in `~/.local/share/ailocal/weights`. A file that Ollama's store has is hard-linked, not downloaded again.
+- `ailocal clients` installs OpenCode 2.6.7 (published 2026-12-22) in place of 2.6.1 (#231), and `opencode-local` requires it. An installed 2.6.1 moves to it at the next `ailocal start`.
+
+### Fixed
+
+- On Splash a client's `top_k` and `min_p` count again; the role's values replaced them without a word (#282). A client that sent its own `extra_body` to `ailocal-fast` also turned thinking on.
+- A request on Splash, and a chat or text completion on llama-server, cannot ask for more output than its role allows (#282). A client's `max_tokens` of 200,000 went through, where Ollama always stopped at the role's limit. A smaller limit still counts, and thinking uses it up first: with 60 tokens `ailocal-primary` answers with thinking only.
+
 ## v0.24.0 (2026-12-31, minor) — Splash can serve the large models
 
 ### Added

@@ -212,7 +212,8 @@ def native_gguf():
 
 def checked_models():
     """Return which installed models install loads to check them."""
-    roles = {name: {"model": f"{name}:1b"} for name in ("busy", "idle")}
+    roles = {**{name: {"model": f"{name}:1b", "engine": "ollama"} for name in ("busy", "idle")},
+             "splash": {"model": "never:1b", "engine": "splash"}}
     replies = {"busy reported": {"return_value": (200, b'{"models": [{"name": "busy:1b"}]}')},
                "server silent": {"side_effect": OSError("down")}}
     got = {}
@@ -227,17 +228,17 @@ def checked_models():
 
 def silent_start():
     """Return exit code and success message of starts nothing answers."""
-    from ailocal import generation, opencode_setup, runtime, splash, tls
+    from ailocal import completion, engine_runtime, generation, opencode_setup, runtime, splash, tls
     got = {}
     for label, (ready, lan, problem, serving) in {
             "proxy silent": (False, "", "", None), "sidecar silent": (True, "192.168.1.9", "no answer", None),
-            "Splash silent": (True, "", "", splash.SplashError("dead")), "all answer": (True, "", "", None)}.items():
+            "Splash silent": (True, "", "", engine_runtime.EngineError("dead")), "all answer": (True, "", "", None)}.items():
         out = io.StringIO()
         with tempfile.TemporaryDirectory() as box, po(runtime.policy, "state_root", return_value=Path(box)), \
                 po(runtime, "_require_tls", return_value=(lan, [])), po(runtime, "_preflight"), po(generation, "main", return_value=0), \
                 po(runtime, "_running", return_value=[]), po(runtime, "compose"), po(runtime, "_config_fingerprint", return_value="x"), \
                 po(runtime, "wait_ready", return_value=ready), po(tls, "url", return_value="https://lan"), po(tls, "probe", return_value=problem), \
-                po(tls, "trust_note", return_value="ca"), po(opencode_setup, "refresh"), po(splash, "start", side_effect=serving), po(I.time, "sleep"), contextlib.redirect_stdout(out):
+                po(tls, "trust_note", return_value="ca"), po(opencode_setup, "refresh"), po(splash, "start", side_effect=serving), po(completion, "start"), po(I.time, "sleep"), contextlib.redirect_stdout(out):
             got[label] = runtime.cmd_start([]), "ailocal is running" in out.getvalue()
     return got
 

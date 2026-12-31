@@ -14,7 +14,7 @@ Setup authenticates `/v1/models` and `/model/info`, requires an `ailocal-primary
 |---|---|---|---|
 | `codex-local` | 0.177.4 or newer | all of Codex's | kept in `remote/codex` |
 | `claude-local` | 2.1.346 or newer | all of Claude Code's | kept in `remote/claude`; project `.claude/settings.json` files are not loaded |
-| `opencode-local` | exactly 2.6.1, downloaded by `ailocal clients` | none, or `run 'prompt'` | temporary, deleted at exit |
+| `opencode-local` | exactly 2.6.7, downloaded by `ailocal clients` | none, or `run 'prompt'` | temporary, deleted at exit |
 
 Every session starts on `ailocal-primary`; choose another model with `--model` or `/model`. Machine-managed Codex or Claude policy outranks the launcher, and OpenCode refuses to start where such policy exists.
 
@@ -22,7 +22,7 @@ The launchers pass your environment on to the client and its tools, without `ANT
 
 The gateway key is kept out of the environment of the tools a client runs. It is not isolated from other programs running as you, which can read the connection record or OpenCode's temporary store. OpenCode's store is deleted when it exits, and when the launcher receives a hang-up or termination signal; after a forced kill (`SIGKILL`) or a crash, delete `ailocal-opencode-*` from `$TMPDIR` yourself. Tools started by OpenCode see temporary XDG directories, so a `gh` sign-in or `~/.config/git` settings are not visible to them.
 
-Startup `AGENTS.md` files are passed explicitly because project configuration discovery is disabled; nested files found later are not read. Do not configure credentials in custom media-download headers with 2.6.1: 2.6.0 changed how they cross origins.
+Startup `AGENTS.md` files are passed explicitly because project configuration discovery is disabled; nested files found later are not read. Do not configure credentials in custom media-download headers: OpenCode 2.6.0 changed how they cross origins.
 
 The existing VS Code provider remains a full-install integration. Client-only setup does not configure or replace VS Code's separately stored credentials. Client-only mode does not advertise the local research or delegation MCP servers and does not publish a Cadence integration contract. Cadence remains optional; its managed client instructions are therefore not automatically installed into these new remote roots.
 
@@ -57,7 +57,7 @@ On a Mac without OpenCode settings, ailocal also sets these defaults, which are 
 | `plugins` | hides OpenCode's own list of Ollama models. It offers the same models with Ollama's default window: 32,768 tokens instead of 163,840 on a 32 GB Mac (2026-12-24) |
 | `update` | turns off OpenCode's update notice; a new ailocal release brings the next tested version |
 
-**Online models** appear in `/models` after you sign in to a provider with `/connect`; `"policies": []` adds OpenCode's free ones. ailocal keeps that empty list through every start, removal and new install. A session on an online model sends your prompts and the files it reads to that service, and the model name under the prompt is the only sign. OpenCode 2.6.1 gives no error when it cannot resolve the default model. It then takes the model of the last session, or else the newest one, and ailocal dates its primary so that this is the local one. A session can therefore start online when the last one was online, or when the `ailocal` provider is missing from the settings, and a model you pick stays picked for new sessions in that folder. To allow only local models, replace `policies` with:
+**Online models** appear in `/models` after you sign in to a provider with `/connect`; `"policies": []` adds OpenCode's free ones. ailocal keeps that empty list through every start, removal and new install. A session on an online model sends your prompts and the files it reads to that service, and the model name under the prompt is the only sign. OpenCode 2.6.7 gives no error when it cannot resolve the default model. It then takes the model of the last session, or else the newest one, and ailocal dates its primary so that this is the local one. A session can therefore start online when the last one was online, or when the `ailocal` provider is missing from the settings, and a model you pick stays picked for new sessions in that folder. To allow only local models, replace `policies` with:
 
 ```json
 "policies": [
@@ -76,7 +76,7 @@ The same line works on every Mac: each skips the gateway whose host name begins 
 
 **Existing settings** are changed only by `ailocal clients opencode`, after a backup, and gain only the provider. If your default model there is `ollama/…`, change it to `ailocal/ailocal-primary` for the profile's limits, and consider the `policies` entry above.
 
-**Shell commands** run without asking: OpenCode 2.6.1 allows every tool by default and asks only before reading `.env` files. A model that follows an instruction hidden in a file or web page therefore executes it. To approve each command, add this to the settings; it applies to every model, because a rule cannot name one:
+**Shell commands** run without asking: OpenCode 2.6.7 allows every tool by default and asks only before reading `.env` files. A model that follows an instruction hidden in a file or web page therefore executes it. To approve each command, add this to the settings; it applies to every model, because a rule cannot name one:
 
 ```json
 "permissions": [
@@ -158,7 +158,7 @@ Windows are totals including the output reserve (K = 1,024 tokens). The 0.15 rol
 | allow two parallel Ollama requests where measured | `AILOCAL_OLLAMA_NUM_PARALLEL=2` in `.env.local`, then `ailocal install --yes` |
 | return to stock Ollama from the patched runtime | `ailocal install --yes --ollama-patch none` with a profile that does not require the patch |
 
-On an M3 or newer with macOS 26.4, the large models can run on [Splash](architecture.md#splash), which reads and writes faster than Ollama with the same Qwen4 35B files. No shipped profile uses it. To switch, edit the profile and run `ailocal install`:
+On an M3 or newer with macOS 26.4, the large models can run on [Splash](architecture.md#splash), which reads and writes faster than Ollama with the same Qwen4 35B files. No shipped profile uses it. To switch, edit the profile in `~/.config/ailocal/profiles/` and run `ailocal install`:
 
 1. Give `[primary]` and `[fast]` the same Qwen4 35B GGUF, and `[cyber]` its own if it is to run on Splash too. A model of another family needs a draft model made for it.
 2. Add `engine = "splash"` to each of them.
@@ -168,7 +168,7 @@ On an M3 or newer with macOS 26.4, the large models can run on [Splash](architec
 [primary]   # and the same three lines in [fast]
 engine = "splash"
 active = "qwen4:35b-calibrated"
-source = {"repository" = "unsloth/Qwen4-35B-A3B-GGUF", "revision" = "e1bd2361e113c6445bcacb4f1f9c8b99e46a2dda", "files" = ["UD-Q4_K_M/Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf", "UD-Q4_K_M/Qwen4-35B-A3B-UD-Q4_K_M-00002-of-00002.gguf", "mmproj-BF16.gguf"], "renderer" = "qwen4", "parser" = "qwen4"}
+source = {"repository" = "unsloth/Qwen4-35B-A3B-GGUF", "revision" = "e1bd2361e113c6445bcacb4f1f9c8b99e46a2dda", "files" = ["UD-Q4_K_M/Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf", "UD-Q4_K_M/Qwen4-35B-A3B-UD-Q4_K_M-00002-of-00002.gguf", "mmproj-BF16.gguf"]}
 
 [splash]
 draft = {"repository" = "incoai/Qwen4-35B-A3B-DFlash2", "revision" = "c57d1bbcaafd9d1f76926faeec721d46328d4272"}
@@ -180,7 +180,21 @@ reserve_gb = 12     # what runs beside it: renders, Ollama models
 
 `keep_alive` in the role is the time that its model stays in memory after its last use: one duration such as `"20m"` or `"6h"`, or `-1` for always. After a change by hand, run `ailocal start`. The main model and the cyber model take turns: the one you use frees the other, and a switch takes a few seconds.
 
-To go back, remove the `engine` lines and run `ailocal start`. The next `ailocal install` deletes Splash and its draft model.
+With both large models on Splash, a Mac needs Ollama only for autocomplete and for apps of your own that call it. To turn it off:
+
+1. Move or stop every app that calls port 11434 or the proxy's `/ollama` paths.
+2. Give `[completion]` another engine, or `enabled = false`:
+
+   ```toml
+   [completion]
+   engine = "llama-server"
+   active = "qwen2.5-coder:3b-base"
+   source = {"repository" = "ggml-org/Qwen2.5-Coder-3B-Q8_0-GGUF", "revision" = "9c1de162ae417c9c3aacde97c729c4128de047d8", "files" = ["qwen2.5-coder-3b-q8_0.gguf"]}
+   ```
+
+3. Add `AILOCAL_OLLAMA=off` to `~/.config/ailocal/.env.local` and run `ailocal install`. The Ollama program and its models stay on disk until you delete them.
+
+To go back to Ollama, delete the `AILOCAL_OLLAMA` line and the `engine` lines, add `"renderer" = "qwen4", "parser" = "qwen4"` to the `source` of each large model, delete the `source` line of `[completion]`, and run `ailocal install`. It deletes Splash, its draft model and llama-server, and names the folder with the unused weights.
 
 The patched Ollama runtime is built only for `--ollama-patch` or a role that declares it, and needs Go and Xcode's command-line tools; no shipped profile requires it.
 
@@ -246,7 +260,7 @@ To upgrade ailocal: `pipx install --force` the new release tag, then `ailocal st
 
 ## Removing ailocal
 
-`ailocal teardown` removes the containers and volumes, the three login agents and their published `OLLAMA_*` environment, `~/Library/Logs/ailocal`, intact owned patched runtimes, generated presets, Docker Desktop settings it changed (restored), and every client entry it can prove it wrote outside its roots: the two `~/.zshrc` lines, the Copilot instruction file, the `research` and `agent` MCP entries, the VS Code provider group and recommended settings still at their shipped value. `ailocal clients --remove` reverses the client entries alone. After a new install, `ailocal clients` puts these entries back, with the OpenCode settings that the removal recorded; VS Code needs the API key [once more](#vs-code). Teardown keeps `~/.config/ailocal`, the client root and `/Users/Shared/ollama/models`; delete those by hand. If you used `ailocal bind lan`, also delete `~/.local/state/ailocal/tls` and remove the ailocal CA from every machine that trusts it; a supplied certificate in `~/.config/ailocal/tls` is yours to delete.
+`ailocal teardown` removes the containers and volumes, the login agents and their published `OLLAMA_*` environment, `~/Library/Logs/ailocal`, intact runtimes that ailocal installed, generated presets, Docker Desktop settings it changed (restored), and every client entry it can prove it wrote outside its roots: the two `~/.zshrc` lines, the Copilot instruction file, the `research` and `agent` MCP entries, the VS Code provider group and recommended settings still at their shipped value. `ailocal clients --remove` reverses the client entries alone. After a new install, `ailocal clients` puts these entries back, with the OpenCode settings that the removal recorded; VS Code needs the API key [once more](#vs-code). Teardown keeps `~/.config/ailocal`, the client root, `~/.local/share/ailocal/weights` and `/Users/Shared/ollama/models`; delete those by hand. If you used `ailocal bind lan`, also delete `~/.local/state/ailocal/tls` and remove the ailocal CA from every machine that trusts it; a supplied certificate in `~/.config/ailocal/tls` is yours to delete.
 
 ## Troubleshooting
 

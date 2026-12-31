@@ -352,9 +352,8 @@ def check_splash() -> list[CheckResult]:
 def _check_splash_server(server: Server) -> CheckResult:
     from .. import primitives, splash
     name, aliases = f"splash-{server.name}", ", ".join(splash.roles(server))
-    if (state := splash.state(server)) == "not ready":
-        return CheckResult(name, WARN, f"Splash for {aliases} runs but is not ready: memory is short or its "
-                           "engine is recovering")
+    if (state := splash.state(server)) in splash.WHY:
+        return CheckResult(name, WARN if state == "not ready" else FAIL, f"Splash for {aliases} {splash.WHY[state]}")
     if state != "ready":
         return CheckResult(name, FAIL, f"Splash for {aliases} is {state}", remediation="ailocal start")
     status, _ = primitives.fetch(f"{server.url}/v1/models", direct=True)
@@ -362,6 +361,22 @@ def _check_splash_server(server: Server) -> CheckResult:
         return CheckResult(name, FAIL, f"Splash for {aliases} answered {status} to a request without a key")
     return CheckResult(name, PASS, f"Splash {splash.spec()['version']} serves {aliases}, "
                        "is intact, accepts its key and refuses a request without it")
+
+
+def check_completion() -> list[CheckResult]:
+    """Check the server of a completion role on llama-server."""
+    from .. import completion, primitives
+    if not completion.role():
+        return []
+    if not completion.verify():
+        return [CheckResult("llama-server", FAIL, "llama-server is absent or modified", remediation="ailocal install")]
+    if (state := completion.state()) != "ready":
+        return [CheckResult("llama-server", FAIL, f"llama-server for completion is {state}", remediation="ailocal start")]
+    status, _ = primitives.fetch(f"{completion.URL}/props", direct=True)
+    if status != 401:
+        return [CheckResult("llama-server", FAIL, f"llama-server answered {status} to a request without a key")]
+    return [CheckResult("llama-server", PASS, f"llama-server {completion.spec()['version']} serves completion, "
+                        "is intact, accepts its key and refuses a request without it")]
 
 
 def check_models_present(required: list[str]) -> CheckResult:
@@ -421,6 +436,8 @@ def check_managed_ollama_runtime() -> CheckResult:
             agent = plistlib.load(stream)
         program, held = agent.get("ProgramArguments") or [], agent.get("EnvironmentVariables") or {}
         binary = policy.ollama_binary()
+    except FileNotFoundError:
+        return CheckResult("ollama-service", FAIL, "ailocal's Ollama service is not installed", remediation=fix)
     except (OSError, ValueError, SystemExit) as error:
         return CheckResult("ollama-service", FAIL, f"managed Ollama service unreadable ({error})",
                            remediation=fix)
@@ -684,7 +701,8 @@ def check_search_tool_registered() -> CheckResult:
 def check_context_window(token: str, alias: str | None = None) -> CheckResult:
     """Check an oversized prompt is rejected, not silently truncated.
 
-    Unenforced, it returns 200 w/ a garbage answer.
+    Unenforced, it returns 200 w/ a garbage answer. LiteLLM holds an Ollama
+    role to its limit; Splash and llama-server refuse what passes their window.
     """
     roles = {"ailocal-" + role: cfg
              for role, cfg in policy.effective_summary()["roles"].items()
@@ -694,9 +712,10 @@ def check_context_window(token: str, alias: str | None = None) -> CheckResult:
     if alias not in roles:
         return CheckResult("context-window", FAIL,
                            "context-window probe has no enabled selected capability")
-    # Each ' x' is one admission token. Size from the selected limit so a
-    # disabled completion role is not a missing-model request.
-    filler = " x" * (roles[alias]["max_input_tokens"] + 128)
+    # Each ' x' is one token. Roles that share a model share its largest window,
+    # which llama-server rounds up by at most 255.
+    window = max(cfg["num_ctx"] for cfg in roles.values() if cfg["model"] == roles[alias]["model"])
+    filler = " x" * (window + 512)
     try:
         doc = http_json(f"{PROXY}/v1/chat/completions", token=token, payload={
             "model": alias, "max_tokens": 16,
@@ -705,9 +724,13 @@ def check_context_window(token: str, alias: str | None = None) -> CheckResult:
     except Unreachable as exc:
         return CheckResult("context-window", FAIL,
                            "context-window probe did not complete", str(exc))
-    if "ContextWindowExceededError" in json.dumps(doc):
+    refused = ("ContextWindowExceededError", "context_length_exceeded")
+    if any(code in json.dumps(doc) for code in refused):
         return CheckResult("context-window", PASS,
                            "context-window validation ENFORCED (oversized prompt rejected)")
+    if "choices" not in doc:
+        return CheckResult("context-window", FAIL,
+                           "context-window probe did not complete", json.dumps(doc)[:300])
     return CheckResult("context-window", FAIL,
                        "context-window validation NOT enforced — oversized prompt accepted",
                        "model_registrar likely failed; local models are being "

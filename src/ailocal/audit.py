@@ -47,6 +47,7 @@ _OSV = "https://api.osv.dev/v1/query"
 _PYPI = "https://pypi.org/pypi/{name}/{version}/json"
 _NPM = "https://registry.npmjs.org/{name}/{version}"
 _GO_INFO = "https://proxy.golang.org/{mod}/@v/v{version}.info"
+_GH_COMPARE = "https://api.github.com/repos/{repo}/compare/{base}...{head}?per_page=1"
 _GH_ADVISORIES = ("https://api.github.com/repos/{repo}/security-advisories"
                   "?per_page=100&state=published")
 
@@ -192,6 +193,35 @@ def in_range(version: str, rng: str) -> bool | None:
     return True
 
 
+_BUILDS = re.compile(r"(<=|>=|<|>|=)\s*b?([0-9]+)")
+
+
+def build_affected(repo: str, build: str, vuln: dict, fetch: Callable[..., tuple[int, Any]]) -> bool | None:
+    """Evaluate an advisory of a project that numbers its builds, or None.
+
+    llama.cpp writes `<= b8145`, or prose with the fix as a build or a commit.
+    A range may end at the last build known then, so a later fix overrules it.
+    A fix commit is in the pinned build when GitHub calls that build ahead.
+    """
+    mine = int(build.removeprefix("b"))
+    parts = [_BUILDS.fullmatch(clause.strip()) for clause in (vuln.get("vulnerable_version_range") or "").split(",")]
+    bounds = [(m.group(1), int(m.group(2))) for m in parts if m]
+    ways = [op[0] for op, _ in bounds]
+    # Two bounds of one direction may mean OR.
+    readable = len(bounds) == len(parts) and len(set(ways)) == len(ways)
+    if readable and all(_OPS[op](mine, bound) for op, bound in bounds):
+        return True
+    patched = (vuln.get("patched_versions") or "").strip()
+    fix = re.fullmatch(r"(?:>=\s*)?(?:b([0-9]+)|([0-9a-f]{7,40}))", patched)
+    if fix is None:
+        return False if readable and not patched else None
+    if fix.group(1):
+        return mine < int(fix.group(1))
+    status, d = fetch(_GH_COMPARE.format(repo=repo, base=fix.group(2), head=build))
+    known = d.get("status") if status == 200 and isinstance(d, dict) else None
+    return {"ahead": False, "identical": False, "behind": True}.get(known or "")
+
+
 def _tag_version(tag: str) -> str:
     """Return a tag's release (`v1.2` → `1.2`, dated tags → date) or ""."""
     m = re.match(r"v?([0-9]+(?:\.[0-9]+)+)", tag)
@@ -257,18 +287,20 @@ def linked_modules(binary: str) -> tuple[str, list[tuple[str, str]]]:
 
 def running() -> dict:
     """Return the daemon's version and binary, and each image's interpreter."""
+    from . import policy
     from .checks import services
     from .update import _split
     out: dict = {"ollama": None, "ollama_binary": "", "images": {}, "image_ids": {},
                  "interpreters": []}
-    try:
-        out["ollama"] = services.http_json(f"{services.OLLAMA}/api/version").get("version")
-    except services.Unreachable:
-        pass
-    try:
-        out["ollama_binary"] = services._listener_executable()
-    except Exception:   # no lsof: the binary is unknown, reported below
-        pass
+    if policy.uses_ollama():
+        try:
+            out["ollama"] = services.http_json(f"{services.OLLAMA}/api/version").get("version")
+        except services.Unreachable:
+            pass
+        try:
+            out["ollama_binary"] = services._listener_executable()
+        except Exception:   # no lsof: the binary is unknown, reported below
+            pass
     for ref in services.declared_images():
         repo = _split(ref)[0]
         try:
@@ -304,6 +336,33 @@ def pins(probe: Callable[[], dict] = running) -> list[Pin]:
                            "a digest alone names no version to audit")
         out.append(p)
 
+    if policy.uses_ollama():
+        out += _ollama_pins(live)
+
+    from . import completion, opencode, splash
+    release, llama = splash.spec(), completion.spec()
+    out.append(Pin("splash", "release", release["version"], "deploy/splash/runtime.toml",
+                   spec=release["url"].rpartition("/")[2], github="incoai/splash"))
+    out.append(Pin("llama-server", "release", llama["version"], "deploy/llama/runtime.toml",
+                   spec=llama["url"].rpartition("/")[2], github="ggml-org/llama.cpp"))
+    out.append(Pin("@opencode/cli", "npm", opencode.VERSION, "opencode.VERSION",
+                   spec=f"@opencode/cli@{opencode.VERSION}"))
+
+    versions = (policy.data_root() / "integrations" / "local-artifacts"
+                / "vendor" / "VERSIONS.txt")
+    if versions.is_file():
+        for line in versions.read_text().splitlines():
+            name, _, ver = line.strip().partition(" ")
+            if name and ver:
+                out.append(Pin(name, "npm", ver, "local-artifacts/vendor/VERSIONS.txt",
+                               spec=f"{name}@{ver}"))
+    return out
+
+
+def _ollama_pins(live: dict) -> list[Pin]:
+    """Return the patch base, the running daemon and its linked modules."""
+    from . import policy
+    out: list[Pin] = []
     manifest = policy.data_root() / "deploy" / "ollama" / "patch.toml"
     spec = tomllib.loads(manifest.read_text(encoding="utf-8"))
     where = "deploy/ollama/patch.toml"
@@ -338,22 +397,6 @@ def pins(probe: Callable[[], dict] = running) -> list[Pin]:
         out.append(Pin("stdlib", "go", go, where, spec=f"Go {go}", registry=False))
         out += [Pin(mod, "go", ver, where, spec=f"{mod}@v{ver}", registry=False)
                 for mod, ver in deps]
-
-    from . import opencode, splash
-    release = splash.spec()
-    out.append(Pin("splash", "release", release["version"], "deploy/splash/runtime.toml",
-                   spec=release["url"].rpartition("/")[2], github="incoai/splash"))
-    out.append(Pin("@opencode/cli", "npm", opencode.VERSION, "opencode.VERSION",
-                   spec=f"@opencode/cli@{opencode.VERSION}"))
-
-    versions = (policy.data_root() / "integrations" / "local-artifacts"
-                / "vendor" / "VERSIONS.txt")
-    if versions.is_file():
-        for line in versions.read_text().splitlines():
-            name, _, ver = line.strip().partition(" ")
-            if name and ver:
-                out.append(Pin(name, "npm", ver, "local-artifacts/vendor/VERSIONS.txt",
-                               spec=f"{name}@{ver}"))
     return out
 
 
@@ -408,7 +451,8 @@ def _github(r: Result, repo: str, version: str, fetch: Callable[..., tuple[int, 
     for a in d:
         for vuln in a.get("vulnerabilities") or []:
             rng = vuln.get("vulnerable_version_range") or ""
-            hit = in_range(version, rng)
+            hit = (build_affected(repo, version, vuln, fetch) if re.fullmatch(r"b\d+", version)
+                   else in_range(version, rng))
             if hit is None:
                 raise Unavailable(f"cannot evaluate range {rng!r} of {a.get('ghsa_id')}")
             if hit:

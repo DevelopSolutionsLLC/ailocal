@@ -289,3 +289,17 @@ Accepted 2026-12-31 (#275).
 **Rejected.** Replacing Ollama: Splash does not serve autocomplete or embeddings. Both models in memory at once: 12% of a 64 GB Mac stayed free, and two servers that work at once slow each other down. llama-swap before the servers: it stops and starts the process, and a start took 39 seconds on an M3 Max. Falling back to Ollama when Splash fails: the user would not learn that the fast engine is off.
 
 **Revisit if** Ollama reaches a similar speed with this model, or Splash releases a change that the pinned version needs for safety.
+
+## 029 A Mac can run without Ollama
+
+Accepted 2026-12-31 (#282).
+
+**Context.** With the main and the cyber model on Splash (028), Ollama stayed for one 3 GB autocomplete model and because Splash read its weights from Ollama's store. That kept a second engine, three launchd agents and its updates and advisories on the Mac.
+
+**Decision.** ailocal keeps the weights of a role on another engine in its own store, by pinned commit. `[completion]` may name `engine = "llama-server"`. `AILOCAL_OLLAMA=off` takes Ollama out of install, start, check, audit and update. It is a setting and not a conclusion from the profile, because an operator's other apps may call the same Ollama.
+
+**Consequences.** A role on Splash must name the files of a pinned commit; the form that names an Ollama pull is refused there. While both stores exist on one volume, the files are hard links, so deleting Ollama's copy frees nothing until the other goes too. There are two engines to pin and audit in place of one. Ollama remains the default and the only engine below an M3.
+
+**Rejected.** Autocomplete on Splash: it has no such endpoint. The large models on llama-server: Splash was faster with the same files (028). Turning Ollama off without a setting: apps that ailocal does not know would stop.
+
+**Revisit if** Splash runs on an M2 or serves autocomplete.

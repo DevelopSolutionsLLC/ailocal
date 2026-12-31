@@ -68,10 +68,26 @@ codes = {"clean": audit.exit_code(audit.report(fetch=fetcher(), pin_list=[LITELL
          "only unverified": audit.exit_code(audit.report(fetch=fetcher(down=("osv.dev",)), pin_list=[NET])),
          "yank beside an outage": audit.exit_code(audit.report(
              fetch=fetcher(status={"pypi.org": 404}, down=("osv.dev",)), pin_list=[LITELLM, NET]))}
-check(set(unread.values()) == {audit.UNVERIFIED}
+
+
+def llama(rng, patched, build="b13683", status="ahead"):
+    """Return the verdict on one advisory of llama.cpp for a build."""
+    def fetch(url, body=None):
+        return 200, {"status": status} if f"/compare/c78fb90...{build}" in url else [{"ghsa_id": "G", "vulnerabilities": [
+            {"vulnerable_version_range": rng, "patched_versions": patched}]}]
+    return audit.check(audit.Pin("llama-server", "release", build, "t", github="ggml-org/llama.cpp"), fetch).result
+
+
+builds = [llama(*case) for case in (
+    ("<= b8145", ">= b8146"), ("All versions before patch", ">= b9000"), ("<= 55d4206c8", ">= c78fb90"), ("<= b7991", ""),
+    ("<= b8145", ">= b8146", "b8000"), ("<= b8145", ">= b14000"), ("<= 55d4206c8", ">= c78fb90", "b13683", "behind"),
+    ("< 0.9.9", ""), ("<= b8145, <= b14000", ""), ("<= 2026.12.30", ">= c78fb90", "b13683", "diverged"))]
+check(builds == [audit.CLEAN] * 4 + [audit.AFFECTED] * 3 + [audit.UNVERIFIED] * 3
+      and set(unread.values()) == {audit.UNVERIFIED}
       and codes == {"clean": 0, "only unverified": 2, "yank beside an outage": 1},
       "an advisory answer that could not be read whole is UNVERIFIED, never CLEAN; exit status: "
-      "clean 0, unverified 2, and an observed yank outranks a later outage", (unread, codes))
+      "clean 0, unverified 2, and an observed yank outranks a later outage; a numbered build is compared with an "
+      "advisory's builds and its fix (#282)", (unread, codes, builds))
 r = audit.check(LITELLM, fetcher(osv={"litellm": [{"id": "MAL-2026-2144", "summary": "stealer", "affected": []}]}))
 hit = gh(ghsa(">= 1.100.0, < 1.107.1"))
 check(r.result == audit.AFFECTED and r.advisories[0]["malicious"]
@@ -106,7 +122,8 @@ with tempfile.TemporaryDirectory() as tmp:
                "=>\texample.org/fork\tv1.0.1\th1:c=\n" + "dep\tgolang.org/x/pad\tv0.1.0\th1:d=\n" * 20)
     binary = go_binary(Path(tmp) / "ollama", "go1.26.11", MODINFO)
     live = {"ollama": "0.40.22", "ollama_binary": binary, "images": {}}
-    with mock.patch.object(services, "declared_images", lambda: []):
+    with mock.patch.object(services, "declared_images", lambda: []), \
+            mock.patch("ailocal.policy.uses_ollama", return_value=True):
         linked = [p for p in audit.pins(lambda: live) if p.declared_in.endswith(" (linked)")]
         missing = [p for p in audit.pins(lambda: {**live, "ollama_binary": str(Path(tmp) / "absent")})
                    if "linked" in p.declared_in]
