@@ -79,7 +79,7 @@ def ask_both(turns, hook=True, **answers):
     return seen["most"], seen["served"], [str(one) for one in out if isinstance(one, Exception)]
 
 
-room.PAUSE_S, room.WAIT_S = 0.01, 20
+room.PAUSE_S, room.SENT_S, room.WAIT_S = 0.01, 0.2, 20
 together, turns = ask_both(8, hook=False), ask_both(8)
 check(together[0] == 2 and turns == (1, 8, []),
       "requests for both models at the same moment are all answered with one model in memory (#275)", (together, turns))

@@ -27,8 +27,9 @@ log = logging.getLogger("ailocal.model_room")
 
 #: Below the 300 s after which OpenCode gives up on a request.
 WAIT_S = 240.0
-#: The longest that a request may take to reach its server and make it busy.
-SENT_S = 10.0
+#: Splash is busy only once a request has reached it: at most 0.16 s after the
+#: start of a 27 MB upload (M5 Max, 2026-12-31).
+SENT_S = 2.0
 PAUSE_S = 0.5
 
 
@@ -47,15 +48,13 @@ class ModelRoom(CustomLogger):
     def __init__(self) -> None:
         super().__init__()
         self._turn = asyncio.Lock()
-        self._sent: dict[object, tuple[str, float]] = {}
+        self._sent: dict[str, float] = {}
         self._client: httpx.AsyncClient | None = None
 
     async def _released(self, base: str, key: object) -> bool:
         """Ask a server to free its weights; return whether it holds none."""
-        now = time.monotonic()
-        self._sent = {call: sent for call, sent in self._sent.items() if now - sent[1] < SENT_S}
-        if any(target == base for target, _ in self._sent.values()):
-            return False        # Splash is not busy until the request has reached it.
+        if time.monotonic() - self._sent.get(base, -SENT_S) < SENT_S:
+            return False
         self._client = client = self._client or httpx.AsyncClient(timeout=10, trust_env=False)
         try:
             reply = await client.post(f"{base}/memory/release", json={},
@@ -84,16 +83,7 @@ class ModelRoom(CustomLogger):
                             f"{known[base]} can start when it has finished: try again then.",
                             llm_provider="custom_openai", model=str(kwargs.get("model")))
                     await asyncio.sleep(PAUSE_S)
-            self._sent[kwargs.get("litellm_call_id")] = (base, time.monotonic())
-
-    async def async_post_call_success_deployment_hook(self, request_data: dict, response: Any,
-                                                      call_type: CallTypes | None) -> None:
-        self._sent.pop(request_data.get("litellm_call_id"), None)
-
-    async def async_post_call_failure_deployment_hook(self, request_data: Any, exception: Exception,
-                                                      call_type: CallTypes | None,
-                                                      fallback_depth: int | None = None) -> None:
-        self._sent.pop(request_data.get("litellm_call_id"), None)
+            self._sent[base] = time.monotonic()
 
 
 proxy_handler_instance = ModelRoom()

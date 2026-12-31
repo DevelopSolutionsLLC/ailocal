@@ -158,17 +158,16 @@ Windows are totals including the output reserve (K = 1,024 tokens). The 0.15 rol
 | allow two parallel Ollama requests where measured | `AILOCAL_OLLAMA_NUM_PARALLEL=2` in `.env.local`, then `ailocal install --yes` |
 | return to stock Ollama from the patched runtime | `ailocal install --yes --ollama-patch none` with a profile that does not require the patch |
 
-On an M3 or newer with macOS 26.4, the primary can run on Splash, which reads and writes faster than Ollama with the same model file. Add `engine = "splash"` to `[primary]` and `[fast]` and this section to the profile, then run `ailocal install`:
+On an M3 or newer with macOS 26.4, the large models can run on Splash, which reads and writes faster than Ollama with the same Qwen4 35B files. Add `engine = "splash"` to `[primary]` and `[fast]`, to `[cyber]`, or to all three, and this section to the profile, then run `ailocal install`:
 
 ```toml
 [splash]
 draft = {"repository" = "incoai/Qwen4-35B-A3B-DFlash2", "revision" = "c57d1bbcaafd9d1f76926faeec721d46328d4272"}
-max_memory_gb = 36  # the most Splash takes on the GPU
+max_memory_gb = 36  # the most one Splash model takes on the GPU
 reserve_gb = 70     # renders and Ollama models that are loaded at the same time
-idle_release = "6h" # how long the model stays in memory after its last use
 ```
 
-After a change by hand, run `ailocal start`. Splash then starts again with the new values.
+`keep_alive` in the role is the time that its model stays in memory after its last use: one duration such as `"20m"` or `"6h"`, or `-1` for always. After a change by hand, run `ailocal start`. The main model and the cyber model take turns: the one you use frees the other, and a switch takes a few seconds.
 
 To go back, remove the `engine` lines and run `ailocal start`. No shipped profile uses Splash ([architecture](architecture.md#splash)).
 
