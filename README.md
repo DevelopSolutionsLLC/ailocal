@@ -57,7 +57,7 @@ opencode            # OpenCode with your local models
 | `ailocal status` | what is loaded now |
 | `ailocal check` | verify the whole installation end to end |
 | `ailocal clients` | configure clients installed later; `--remove` reverses it |
-| `ailocal profile use <tier>` | override the detected tier, then `ailocal start` |
+| `ailocal install --profile <tier>` | override the detected tier; a plain `ailocal install` detects it again |
 | `ailocal bind lan` / `local` | expose the proxy on the LAN over TLS only, or not (default `local`) |
 | `ailocal key set` | set the master key from stdin, to share one key across Macs |
 | `ailocal models require <tag>` | pull a model an app needs; `--digest` pins its build |

@@ -7,6 +7,7 @@ import contextlib
 import hashlib
 import io
 import json
+import plistlib
 import socket
 import subprocess
 import sys
@@ -332,7 +333,8 @@ def activation():
             po(I, "_bootout"):
         (target := Path(box) / "com.ailocal.ollama.plist").write_bytes(b"previous")
         job = "Warning: client version is fixture-patched\nstate = exited\nlast exit code = 78\nTOKEN = private-value\n"
-        with po(I, "_write_agent", side_effect=lambda *a, **k: target.write_bytes(b"candidate")), \
+        with po(I, "_write_agent", side_effect=lambda *a, **k: target.write_bytes(b"candidate")) as wrote, \
+                po(I.policy, "resolve_active_tier", return_value="32gb"), \
                 po(I, "_wait", return_value=False), po(I, "_run", return_value=NS(returncode=0, stdout=job)) as r:
             try:
                 I._activate_ollama("fixture-ollama")
@@ -340,6 +342,14 @@ def activation():
             except RuntimeError as e:
                 err = str(e)
         restored = target.read_bytes() == b"previous"
+        # The daemon gets the limits, and one that runs without them is replaced.
+        written, current = wrote.call_args.kwargs["env"], []
+        for env in (I._ollama_env(), written):
+            target.write_bytes(plistlib.dumps({"ProgramArguments": [str(target), "serve"], "EnvironmentVariables": env, "KeepAlive": True}))
+            with po(I.policy, "resolve_active_tier", return_value="32gb"), po(I, "_ollama_binary_version", return_value="1"), \
+                    po(I, "_run", return_value=NS(returncode=0, stdout="state = running\n")), \
+                    patch("ailocal.checks.services.http_json", return_value={"version": "1"}):
+                current.append(I._ollama_is_current(str(target)))
     limited = []
     for tier in I.policy.TIERS:
         with po(I.policy, "resolve_active_tier", return_value=tier):
@@ -349,12 +359,12 @@ def activation():
         "frozen": (True, False, 6), "stubborn": (False, True, 6), "healthy": (False, False, 1),
         "refused": (False, False, 1), "foreign": (False, False, 0), "upgraded": (False, True, 0)}.items() if got[name][:3] != want}
     check("last exit code = 78" in err and "private-value" not in err and restored and not wrong
-          and sorted(limited) == ["16gb", "32gb"] and "LLAMA_ARG_CACHE_RAM" not in I._ollama_env()
+          and sorted(limited) == ["16gb", "32gb"] and current == [False, True] and "LLAMA_ARG_CACHE_RAM" not in I._ollama_env()
           and any(c.args[:2] == ("launchctl", "bootstrap") for c in r.call_args_list),
           "a failed activation reloads the previous agent and reports launchd state without its environment; "
           "ollama-watch restarts only a managed server that is frozen or upgraded (#253); "
           "only the 16 and 32 GB daemons limit the prompt cache (#286)",
-          f"restored={restored} error={err} watch={wrong} limited={limited}")
+          f"restored={restored} error={err} watch={wrong} limited={limited} current={current}")
 
 
 def loopback():

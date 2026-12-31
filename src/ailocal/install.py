@@ -55,7 +55,8 @@ OLLAMA_ENV = {
 }
 #: llama-server's own limits on 16 and 32 GB; Ollama sets none and passes these
 #: on. By default old prompts take up to 8 GiB of RAM beside the model (#286).
-SMALL_RUNNER_ENV = {"LLAMA_ARG_CACHE_RAM": "512", "LLAMA_ARG_CTX_CHECKPOINTS": "4"}
+#: A conversation above the limit is not kept at all, so 2 GiB is a floor.
+SMALL_RUNNER_ENV = {"LLAMA_ARG_CACHE_RAM": "2048", "LLAMA_ARG_CTX_CHECKPOINTS": "4"}
 
 
 def _ollama_env() -> dict[str, str]:
