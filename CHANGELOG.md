@@ -7,7 +7,7 @@ Release policy and the meaning of each bump: [docs/maintenance.md](docs/maintena
 ### Added
 
 - A profile role can name `engine = "splash"`: the `primary` and `fast` roles, `cyber`, or all three then run on [Splash](docs/architecture.md#splash) 1.9.3 with the GGUF files that Ollama holds (#275). It needs an M3 or newer and macOS 26.4; [the guide](docs/guide.md) has the steps. No shipped profile uses it, and nothing changes for a profile without it. With the stock Qwen4 35B, a set of five OpenCode jobs took 8 to 12 minutes on a 128 GB M5 Max against 14 to 23 on Ollama. On a 64 GB M3 Max the first word after a 98,978-token prompt came in 60 seconds against 117. Both engines recalled every planted fact.
-- The main and the cyber model take turns in memory: a request for one frees the other, after the answer in progress. A switch takes 2 to 7 seconds. In 758 readings on both Macs, with overlapping requests, the two were never in memory together.
+- The main and the cyber model take turns in memory: a request for one frees the other, after the answer in progress. A switch takes 2 to 7 seconds. In 870 readings on the two Macs, with overlapping requests, the two were never in memory together.
 
 ## v0.23.0 (2026-12-31, minor) — Image search for local programs, within the Brave budget
 
