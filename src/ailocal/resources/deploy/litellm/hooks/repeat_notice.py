@@ -1,0 +1,135 @@
+"""Tell a model when a tool call it repeats keeps returning the same result.
+
+Qwen4 at 3 bits can run one call, or a short cycle of calls, until the client
+stops it (#272). The request to Ollama, where all three client protocols have
+one shape, then carries the first run and the last one, marked with the count:
+a model that sees more equal steps ignores the notice. Nothing is stored, and
+the result depends only on the messages before it, so the prompt cache holds.
+Scope: backends the registry's `repeat_notice` names.
+"""
+from __future__ import annotations
+
+import json
+import logging
+import os
+from collections.abc import Iterator, Sequence
+from types import ModuleType
+from typing import Any
+
+from litellm.integrations.custom_logger import CustomLogger
+
+log = logging.getLogger("ailocal.repeat_notice")
+
+#: The wording is part of the measurement in registry.yaml; measure a change.
+NOTICE = ("\n\n[Notice: this exact call has now run {count} times and returned the same result each "
+          "time. Running it again gives no new information. Use the result you have: take a different "
+          "step, or finish and report.]")
+PATCH_MARKER = "_ailocal_repeat_notice"
+
+
+def _load_registry_module() -> ModuleType:
+    """Import sibling capability_registry.py by path; hooks are off sys.path."""
+    import importlib.util
+    import sys as _sys
+    if "capability_registry" in _sys.modules:
+        return _sys.modules["capability_registry"]
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "capability_registry.py")
+    spec = importlib.util.spec_from_file_location("capability_registry", path)
+    if spec is None or spec.loader is None:
+        raise ImportError(f"cannot load {path}")
+    module = importlib.util.module_from_spec(spec)
+    _sys.modules["capability_registry"] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+def _steps(messages: Sequence[dict[str, Any]]) -> Iterator[tuple[str, int, int] | None]:
+    """Yield (calls and results, first index, last index) per answered turn.
+
+    None marks a user message. Call ids differ on every run and are left out.
+    """
+    first = 0
+    calls: list[Any] = []
+    results: list[Any] = []
+    for index, message in enumerate([*messages, {"role": "end"}]):
+        if message.get("role") == "tool":
+            results.append({k: v for k, v in message.items() if k not in ("id", "tool_call_id")})
+            continue
+        if calls and results:
+            yield json.dumps([calls, results], sort_keys=True, default=str), first, index - 1
+        calls, results = [c.get("function") for c in message.get("tool_calls") or []], []
+        first = index
+        if message.get("role") == "user":
+            yield None
+
+
+def with_repeat_notice(messages: Sequence[dict[str, Any]]) -> tuple[list[dict[str, Any]], int]:
+    """Return the messages to send, and how often the last step has run.
+
+    A step repeats when its calls and results equal an earlier step's and no
+    step since then was new, so a test run again after an edit does not count.
+    Of repeats in a row only the last is sent, marked; the first run stays.
+    """
+    out: list[dict[str, Any] | None] = list(messages)
+    runs: dict[str, tuple[int, int]] = {}
+    repeat: slice | None = None
+    new = count = 0
+    for step in _steps(messages):
+        if step is None:
+            runs, repeat, count = {}, None, 0
+            continue
+        key, first, last = step
+        seen, count = runs.get(key, (0, 0))
+        new += not count
+        count = count + 1 if seen == new else 1
+        runs[key] = new, count
+        text = messages[last].get("content")
+        if count == 1 or not isinstance(text, str):
+            repeat = None
+            continue
+        if repeat:
+            out[repeat] = [None] * (repeat.stop - repeat.start)
+        repeat = slice(first, last + 1)
+        out[last] = {**messages[last], "content": text + NOTICE.format(count=count)}
+    return [m for m in out if m is not None], count
+
+
+def apply_repeat_notice() -> str:
+    """Wrap the Ollama request transform once; return a short status string."""
+    try:
+        from litellm.llms.ollama.chat.transformation import OllamaChatConfig
+        registry = _load_registry_module().Registry()
+    except Exception as exc:  # noqa: BLE001 - a missing notice never stops the proxy
+        return f"skipped: {exc}"
+    target = getattr(OllamaChatConfig, "transform_request", None)
+    if target is None:
+        return "skipped: transform_request absent (upstream refactor?)"
+    if getattr(target, PATCH_MARKER, False):
+        return "already patched"
+
+    def patched(self: object, model: str, messages: Sequence[object],
+                *args: object, **kwargs: object) -> object:
+        request = target(self, model, messages, *args, **kwargs)
+        try:
+            if registry.gets_repeat_notice(model) and isinstance(request, dict):
+                request["messages"], count = with_repeat_notice(request["messages"])
+                if count > 1:
+                    log.warning("repeat_notice: %s ran the same call %d times with the same result", model, count)
+        except Exception as exc:  # noqa: BLE001 - never fail a request over a notice
+            log.warning("repeat_notice: not applied (%s)", exc)
+        return request
+
+    setattr(patched, PATCH_MARKER, True)
+    patched.__doc__ = (target.__doc__ or "") + "\n\n[ailocal] adds a notice to a repeated tool result."
+    OllamaChatConfig.transform_request = patched
+    return "patched"
+
+
+class RepeatNotice(CustomLogger):
+    """Registration vehicle only: a callbacks entry is what triggers import."""
+
+
+STATUS = apply_repeat_notice()
+print(f"repeat_notice: {STATUS}", flush=True)
+
+proxy_handler_instance = RepeatNotice()

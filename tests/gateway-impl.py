@@ -5,7 +5,9 @@ Import, reasoning-effort transport, tool-result identity, loop guard. Via
 tests/in-container.sh; reads /app only; fake Ollama on 127.0.0.1.
 """
 import asyncio
+import copy
 import json
+import re
 import subprocess
 import sys
 import threading
@@ -30,7 +32,7 @@ sys.modules[name] = mod
 spec.loader.exec_module(mod)
 """
 failed = {}
-for hook in ("reasoning_router", "reasoning_loop_guard", "startup", "tool_repair",
+for hook in ("reasoning_router", "reasoning_loop_guard", "startup", "repeat_notice", "tool_repair",
              "tool_gateway", "capability_registry", "request_guard"):
     r = subprocess.run([sys.executable, "-I", "-c", _LOADER, HOOKS, hook],
                        capture_output=True, text=True, timeout=60, cwd="/")
@@ -120,6 +122,42 @@ try:
     check(names == ["Grep", "Read", None],
           "tool results reach Ollama named by call id, out of order; an unmatched id stays unnamed (#84)",
           str(names))
+
+    # #272: a repeated call with an unchanged result is marked, nothing else is.
+    load_module("repeat_notice", f"{HOOKS}/repeat_notice.py")
+
+    def results(*steps, model="qwen4:35b-calibrated"):
+        """Send steps, each (call, result) pairs or a user text, to Ollama."""
+        messages = [{"role": "user", "content": "go"}]
+        for n, step in enumerate(steps):
+            if isinstance(step, str):
+                messages.append({"role": "user", "content": step})
+                continue
+            messages.append({"role": "assistant", "content": "", "tool_calls": [
+                {"id": f"call_{n}_{i}", "type": "function", "function": {"name": "run", "arguments": json.dumps({"c": call})}}
+                for i, (call, _) in enumerate(step)]})
+            messages += [{"role": "tool", "tool_call_id": f"call_{n}_{i}", "content": out} for i, (_, out) in enumerate(step)]
+        given = copy.deepcopy(messages)
+        litellm.completion(model=f"ollama_chat/{model}", api_base=f"http://127.0.0.1:{server.server_port}", messages=messages)
+        return captured[-1]["messages"] if messages == given else ["the caller's messages changed"]
+
+    def counts(*steps, **kw):
+        """Return the run count each result was marked with, 0 for none."""
+        marks = [re.search(r"\[Notice: .* run (\d+) times", m["content"]) for m in results(*steps, **kw) if m["role"] == "tool"]
+        return [int(m[1]) if m else 0 for m in marks]
+
+    test, edit, same = [("test", "1 failed")], [("edit", "ok")], [("ls", "a"), ("pwd", "/")]
+    got = {"repeat": counts(test, test, test), "cycle of two": counts(test, edit, test, edit, test),
+           "edit between": counts(test, edit, test), "result changed": counts(test, [("test", "ok")]),
+           "user message between": counts(test, "again", test), "parallel calls": counts(same, same),
+           "half of a parallel step": counts(same, same[:1]), "other backend": counts(test, test, model="gemma4:26b")}
+    looped, after = results(test, test, test), results(test, test, test, edit, test)
+    check(got == {"repeat": [0, 3], "cycle of two": [0, 0, 0, 2], "edit between": [0, 0, 0], "result changed": [0, 0],
+                  "user message between": [0, 0], "parallel calls": [0, 0, 0, 2], "half of a parallel step": [0, 0, 0],
+                  "other backend": [0, 0]}
+          and len(looped) == 5 and looped[:3] == results(test) and after[:5] == looped and len(after) == 9,
+          "a Qwen4 backend gets equal tool steps as the first and the last run, marked with the count; new work, "
+          "a changed result or a user message resets it; a later turn sends the same bytes first (#272)", f"{got} {after}")
 finally:
     server.shutdown()
     server.server_close()
@@ -172,13 +210,14 @@ def run_guard(registry, request, events):
 looping = START + [think(LIMIT // 2), think(LIMIT // 2), think(10)] + ANSWER
 out, sent = run_guard(gemma, REQ, looping)
 r = sent[0] if sent else {}
-check(LIMIT > 0 and out == RETRY_EVENTS and len(sent) == 1
-      and [i["type"] for i in r.get("input", [])] == ["message", "function_call", "function_call_output"]
-      and "litellm_logging_obj" not in r and len(REQ["input"]) == 4,
-      "a gemma4 reasoning loop past the limit is retried once without replayed reasoning (#68)")
+loop_retried = (LIMIT > 0 and out == RETRY_EVENTS and len(sent) == 1
+                and [i["type"] for i in r.get("input", [])] == ["message", "function_call", "function_call_output"]
+                and "litellm_logging_obj" not in r and len(REQ["input"]) == 4)
 fresh = dict(REQ, input=[i for i in REQ["input"] if i["type"] != "reasoning"])
 out, sent = run_guard(gemma, fresh, START + [think(100), {"type": "response.completed"}])
-check(out == RETRY_EVENTS and len(sent) == 1,
-      "a reasoning-only completion (dropped tool call) is retried once; only the retry reaches the client (#69)")
+check(loop_retried and out == RETRY_EVENTS and len(sent) == 1,
+      "a gemma4 reasoning loop past the limit is retried once without replayed reasoning (#68), and a reasoning-only "
+      "completion (dropped tool call) once unchanged; only the retry reaches the client (#69)",
+      f"loop retried: {loop_retried}; reasoning-only: {len(sent)} retries, {out == RETRY_EVENTS}")
 
 sys.exit(suite.report())

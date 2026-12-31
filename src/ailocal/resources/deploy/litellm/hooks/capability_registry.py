@@ -330,6 +330,11 @@ class Registry:
             return None
         return limit if self.matches(backend, spec.get("backends") or []) else None
 
+    def gets_repeat_notice(self, backend: str | None) -> bool:
+        """Return whether a backend is told that it repeats a tool call."""
+        spec = self.doc.get("repeat_notice") or {}
+        return self.matches(backend, spec.get("backends") or [])
+
     def describe(self) -> dict[str, object]:
         """Return a compact state summary for metrics and doctor."""
         return {

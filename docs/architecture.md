@@ -96,7 +96,7 @@ Every selection is `<family>:<size>[-unrestricted][-calibrated][-it][-base][-qat
 
 ## Context and compaction
 
-ailocal owns the numbers, not the conversation: it stores no history, never summarises and never rewrites a client's history. Each client compacts at its own default point below admission:
+ailocal owns the numbers, not the conversation: it stores no history, never summarises and never rewrites a client's history. The one exception is a tool loop: when a Qwen4 backend repeats a call, or a cycle of calls, with the same results and nothing new in between, `hooks/repeat_notice.py` sends it the first run and the last one, marked with the count. The client's own history is unchanged, and the evidence is in `registry.yaml`. Each client compacts at its own default point below admission:
 
 | Client | ailocal declares | Client default | Source |
 |---|---|---|---|
