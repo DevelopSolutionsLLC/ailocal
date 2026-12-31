@@ -436,6 +436,8 @@ def check_managed_ollama_runtime() -> CheckResult:
             agent = plistlib.load(stream)
         program, held = agent.get("ProgramArguments") or [], agent.get("EnvironmentVariables") or {}
         binary = policy.ollama_binary()
+    except FileNotFoundError:
+        return CheckResult("ollama-service", FAIL, "ailocal's Ollama service is not installed", remediation=fix)
     except (OSError, ValueError, SystemExit) as error:
         return CheckResult("ollama-service", FAIL, f"managed Ollama service unreadable ({error})",
                            remediation=fix)
