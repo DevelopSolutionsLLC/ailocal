@@ -57,6 +57,13 @@ def services() -> None:
     for message in ("request field custom_llm_provider is not accepted: fixed", "Invalid model name passed in"):
         with patch.object(S, "http_json", return_value={"error": {"message": message}}):
             guarded.append(S.check_request_guard("sk-test").status)
+    # Only an answer proves that a model took the oversized prompt.
+    window = {}
+    for label, doc in {"refused": {"error": {"provider_specific_fields": {"code": "context_length_exceeded"}}},
+                       "engine down": {"error": {"message": "Connection error."}}, "taken": {"choices": []}}.items():
+        with patch.object(S, "http_json", return_value=doc):
+            r = S.check_context_window("sk-test")
+        window[label] = (r.status, "NOT enforced" in r.summary)
     released = {}
     for label, loaded, answer in (("absent before", [set(), {"m:1"}], "smoke-ok"), ("never loaded", [set(), set()], ""),
                                   ("already loaded", [{"m:1"}], "smoke-ok"), ("failed", [set(), {"m:1"}], "")):
@@ -67,11 +74,13 @@ def services() -> None:
     check(verdicts == [(FAIL, "ailocal start")] * 2 and external == want and guarded == [PASS, FAIL]
           and released == {"absent before": (PASS, [{"model": "m:1", "keep_alive": 0}]),
                            "never loaded": (FAIL, []), "already loaded": (PASS, []),
-                           "failed": (FAIL, [{"model": "m:1", "keep_alive": 0}])},
+                           "failed": (FAIL, [{"model": "m:1", "keep_alive": 0}])}
+          and window == {"refused": (PASS, False), "engine down": (FAIL, False), "taken": (FAIL, True)},
           "a detached config mount fails and points at `ailocal start`, the external search names a "
           "refused or silent engine beside the ones that answered (#151), an unguarded proxy fails, and "
-          "only a model the check loaded is released (#223)",
-          repr((verdicts, external, guarded, released)))
+          "only a model the check loaded is released (#223), and only an answered oversized prompt is "
+          "called truncation (#282)",
+          repr((verdicts, external, guarded, released, window)))
 
     # #126: only the TLS sidecar leaves loopback, and only serving verified TLS.
     def listener(context: ssl.SSLContext | None) -> int:

@@ -174,7 +174,7 @@ def _ask(server: Server, path: str, timeout: float, payload: dict | None = None)
 
 #: The states of a live server that does not serve, and what each one means.
 WHY = {"not ready": "runs but is not ready: memory is short or its engine is recovering",
-       "stuck": "is stuck: macOS cannot end its failed engine; restart this Mac"}
+       "stuck": "is stuck: macOS has not ended its failed engine; if this lasts for minutes, restart this Mac"}
 
 
 def state(server: Server) -> str:
@@ -182,8 +182,8 @@ def state(server: Server) -> str:
 
     "not ready" is a live server that is short of memory or recovering; a
     restart would end its requests and load the model again. "stuck" is one
-    whose failed engine macOS cannot end (incoai/splash#1189): only a restart
-    of the Mac does.
+    whose failed engine macOS has not ended (incoai/splash#1189). The server
+    recovers if that engine ends; if not, only a restart of the Mac helps.
     """
     try:
         status = _ask(server, "/v1/models", timeout=5)
@@ -260,6 +260,9 @@ def _launch(server: Server) -> None:
     argv = command(server)
     # A server that another start has just launched gets time to answer.
     if not (services.agent_runs(server.label, argv) and wait_until(lambda: _alive(server), 30, 1)):
+        for one in SERVERS:     # A second engine would not fit beside that one's.
+            if state(one) == "stuck":
+                raise EngineError(f"Splash's {one.name} server {WHY['stuck']}")
         others = [other for other in SERVERS if other != server]
         if not wait_until(lambda: all(map(_released, others)), 60, 1):
             raise EngineError("the other Splash model is answering and keeps its memory; run ailocal start "

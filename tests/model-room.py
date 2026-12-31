@@ -38,7 +38,7 @@ class Splash(BaseHTTPRequestHandler):
         seen["loaded"].add(me.server_port)
         seen["most"] = max(seen["most"], len(seen["loaded"]))
         seen["served"] += 1
-        seen["limit"] = body.get("max_tokens")
+        seen["limit"] = body.get("max_completion_tokens", body.get("max_tokens"))
         time.sleep(0.05)
         me.busy -= 1
         self.reply(200, json.dumps({"id": "1", "object": "chat.completion", "created": 1, "model": "m", "choices": [
@@ -133,10 +133,13 @@ def limits_sent(*requests):
 
 
 chat, much = {"messages": [{"role": "user", "content": "x"}]}, {"max_tokens": 9000}
+extra = [{**chat, "extra_body": body} for body in (much, {"max_completion_tokens": 9000}, {"max_tokens": 7})]
+odd = [{**chat, "max_tokens": value} for value in (-1, "50")]
+other = limits_sent(*(("acompletion", body) for body in extra + odd))
 got = limits_sent(("acompletion", chat), ("acompletion", {**chat, "max_tokens": 7}), ("acompletion", {**chat, "max_completion_tokens": 7}),
                   ("acompletion", {**chat, **much}), ("aanthropic_messages", {**chat, **much}),
                   ("aresponses", {"input": "x", "max_output_tokens": 9000}), ("atext_completion", {"prompt": "x", **much}))
-check(got == [100, 7, 7, 100, 100, 100, 100],
-      "a client's output limit counts below the role's and never above it, on every request format (#282)", got)
+check(got == [100, 7, 7, 100, 100, 100, 100] and other == [100, 100, 7, 100, 100],
+      "a client's output limit counts below the role's and never above it, on every request format (#282)", (got, other))
 
 sys.exit(suite.report())

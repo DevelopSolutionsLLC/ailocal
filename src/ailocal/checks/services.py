@@ -710,8 +710,10 @@ def check_context_window(token: str, alias: str | None = None) -> CheckResult:
     if alias not in roles:
         return CheckResult("context-window", FAIL,
                            "context-window probe has no enabled selected capability")
-    # Each ' x' is one token. llama-server rounds its window up by up to 255.
-    filler = " x" * (roles[alias]["num_ctx"] + 512)
+    # Each ' x' is one token. Roles that share a model share its largest window,
+    # which llama-server rounds up by at most 255.
+    window = max(cfg["num_ctx"] for cfg in roles.values() if cfg["model"] == roles[alias]["model"])
+    filler = " x" * (window + 512)
     try:
         doc = http_json(f"{PROXY}/v1/chat/completions", token=token, payload={
             "model": alias, "max_tokens": 16,
@@ -724,6 +726,9 @@ def check_context_window(token: str, alias: str | None = None) -> CheckResult:
     if any(code in json.dumps(doc) for code in refused):
         return CheckResult("context-window", PASS,
                            "context-window validation ENFORCED (oversized prompt rejected)")
+    if "choices" not in doc:
+        return CheckResult("context-window", FAIL,
+                           "context-window probe did not complete", json.dumps(doc)[:300])
     return CheckResult("context-window", FAIL,
                        "context-window validation NOT enforced — oversized prompt accepted",
                        "model_registrar likely failed; local models are being "

@@ -763,8 +763,8 @@ def geometry(context_input: object, max_output: object) -> dict:
         num_predict       = max_output                   -> backend ceiling
         max_input_tokens  = context_input                -> admission
 
-    max_output is the only ceiling that binds; LiteLLM ignores a smaller
-    per-request max_tokens (measured on 1.93.0 and 1.98.0).
+    On Ollama max_output is the only ceiling that binds: a smaller max_tokens
+    in a request is ignored (measured on LiteLLM 1.93.0 and 1.98.0).
     """
     if not isinstance(context_input, int) or context_input <= 0:
         raise ProfileError(ROLE_CONFIG_INVALID, f"context_input={context_input!r}")

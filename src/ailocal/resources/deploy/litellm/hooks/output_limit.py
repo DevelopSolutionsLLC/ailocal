@@ -13,6 +13,8 @@ from typing import Any
 from litellm.integrations.custom_logger import CustomLogger
 from litellm.types.utils import CallTypes
 
+FIELDS = ("max_tokens", "max_completion_tokens")
+
 
 class OutputLimit(CustomLogger):
     async def async_pre_call_deployment_hook(self, kwargs: dict[str, Any],
@@ -20,9 +22,14 @@ class OutputLimit(CustomLogger):
         most = (kwargs.get("model_info") or {}).get("max_output_tokens")
         if call_type not in (CallTypes.acompletion, CallTypes.atext_completion) or not most:
             return None
-        asked = kwargs.get("max_completion_tokens") or kwargs.get("max_tokens") or most
+        # LiteLLM merges extra_body into the request last, over all else.
+        extra = kwargs.get("extra_body")
+        extra = extra if isinstance(extra, dict) else {}
+        asked = [body.get(field) for body in (kwargs, extra) for field in FIELDS]
         held = {key: value for key, value in kwargs.items() if key != "max_completion_tokens"}
-        return {**held, "max_tokens": min(asked, most)}
+        if extra:
+            held["extra_body"] = {key: value for key, value in extra.items() if key not in FIELDS}
+        return {**held, "max_tokens": min([most, *(n for n in asked if isinstance(n, int) and n > 0)])}
 
 
 proxy_handler_instance = OutputLimit()

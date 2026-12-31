@@ -213,7 +213,7 @@ class Splash(unittest.TestCase):
         (draft := splash._draft_dir()).mkdir(parents=True)
         (draft / "model.safetensors").write_text("")
 
-        def start(up, ready=200, health=200, key=200, busy=(), ollama=()):
+        def start(up, ready=200, health=200, key=200, busy=(), ollama=(), same=True):
             """Return what start did, its error and who stays registered."""
             did, up = [], set(up)
             for agent in agents.values():
@@ -236,7 +236,7 @@ class Splash(unittest.TestCase):
             with patch.object(splash, "http_fetch", side_effect=fetch), \
                     patch.object(splash.model_sources, "loaded", return_value=set(ollama)), \
                     patch.object(install, "_write_agent", side_effect=write), contextlib.redirect_stdout(io.StringIO()), \
-                    patch.object(install, "agent_runs", side_effect=lambda label, argv: argv[-1] in up):
+                    patch.object(install, "agent_runs", side_effect=lambda label, argv: same and argv[-1] in up):
                 try:
                     splash.start()
                 except engine_runtime.EngineError as raised:
@@ -255,6 +255,9 @@ class Splash(unittest.TestCase):
         did, error, stay = start(both, ready=503, health=503)
         self.assertEqual((did, stay), ([], both), "a second engine would not fit beside one that cannot be ended")
         self.assertIn("restart this Mac", error)
+        did, error, stay = start(both, ready=503, health=503, same=False)
+        self.assertEqual((did, stay), ([], both), "nor with a changed command")
+        self.assertIn("server is stuck", error)
         did, error, stay = start(["cyber"], busy=["cyber"])
         self.assertEqual((did, stay), (["free cyber"], ["cyber"]), "the busy server stays")
         self.assertIn("run ailocal start when it has finished", error)
