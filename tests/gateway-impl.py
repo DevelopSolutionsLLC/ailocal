@@ -124,18 +124,23 @@ try:
           str(names))
 
     # #272: a repeated call with an unchanged result is marked, nothing else is.
-    load_module("repeat_notice", f"{HOOKS}/repeat_notice.py")
+    cleared = load_module("repeat_notice", f"{HOOKS}/repeat_notice.py").CLEARED
 
-    def results(*steps, model="qwen4:35b-calibrated"):
-        """Send steps, each (call, result) pairs or a user text, to Ollama."""
+    def results(*steps, model="qwen4:35b-calibrated", said=(), split=False):
+        """Send steps, each (call, result) pairs or a user text, to Ollama.
+
+        `said` maps a step to the text beside its calls; `split` sends one
+        assistant message per call.
+        """
         messages = [{"role": "user", "content": "go"}]
         for n, step in enumerate(steps):
             if isinstance(step, str):
                 messages.append({"role": "user", "content": step})
                 continue
-            messages.append({"role": "assistant", "content": "", "tool_calls": [
-                {"id": f"call_{n}_{i}", "type": "function", "function": {"name": "run", "arguments": json.dumps({"c": call})}}
-                for i, (call, _) in enumerate(step)]})
+            calls = [{"id": f"call_{n}_{i}", "type": "function", "function": {"name": "run", "arguments": json.dumps({"c": call})}}
+                     for i, (call, _) in enumerate(step)]
+            messages += [{"role": "assistant", "content": dict(said).get(n, ""), "tool_calls": part}
+                         for part in ([[c] for c in calls] if split else [calls])]
             messages += [{"role": "tool", "tool_call_id": f"call_{n}_{i}", "content": out} for i, (_, out) in enumerate(step)]
         given = copy.deepcopy(messages)
         litellm.completion(model=f"ollama_chat/{model}", api_base=f"http://127.0.0.1:{server.server_port}", messages=messages)
@@ -150,14 +155,21 @@ try:
     got = {"repeat": counts(test, test, test), "cycle of two": counts(test, edit, test, edit, test),
            "edit between": counts(test, edit, test), "result changed": counts(test, [("test", "ok")]),
            "user message between": counts(test, "again", test), "parallel calls": counts(same, same),
-           "half of a parallel step": counts(same, same[:1]), "other backend": counts(test, test, model="gemma4:26b")}
+           "half of a parallel step": counts(same, same[:1]), "other backend": counts(test, test, model="gemma4:26b"),
+           "new text": counts(test, test, test, said={1: "why?"}), "said before": counts(test, test, test, said={0: "x", 1: "x"}),
+           "cleared by the client": counts(*[[("poll", cleared)]] * 3)}
     looped, after = results(test, test, test), results(test, test, test, edit, test)
+    split = results(same, same, same, split=True)
+    called = [c["id"] for m in split for c in m.get("tool_calls") or []]
+    answered = [m["tool_call_id"] for m in split if m["role"] == "tool" and m.get("tool_name") == "run"]
     check(got == {"repeat": [0, 3], "cycle of two": [0, 0, 0, 2], "edit between": [0, 0, 0], "result changed": [0, 0],
                   "user message between": [0, 0], "parallel calls": [0, 0, 0, 2], "half of a parallel step": [0, 0, 0],
-                  "other backend": [0, 0]}
-          and len(looped) == 5 and looped[:3] == results(test) and after[:5] == looped and len(after) == 9,
-          "a Qwen4 backend gets equal tool steps as the first and the last run, marked with the count; new work, "
-          "a changed result or a user message resets it; a later turn sends the same bytes first (#272)", f"{got} {after}")
+                  "other backend": [0, 0], "new text": [0, 2, 3], "said before": [0, 3], "cleared by the client": [0, 0, 0]}
+          and len(looped) == 5 and looped[:3] == results(test) and after[:5] == looped and len(after) == 9
+          and called == answered == ["call_0_0", "call_0_1", "call_2_0", "call_2_1"],
+          "a Qwen4 backend gets equal tool steps as the first and the last run, marked with the count, and loses no text "
+          "or result; new work, a changed result or a user message resets it; a later turn sends the same bytes first (#272)",
+          f"{got} {after} {called} {answered}")
 finally:
     server.shutdown()
     server.server_close()

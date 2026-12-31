@@ -3,8 +3,9 @@
 Qwen4 at 3 bits can run one call, or a short cycle of calls, until the client
 stops it (#272). The request to Ollama, where all three client protocols have
 one shape, then carries the first run and the last one, marked with the count:
-a model that sees more equal steps ignores the notice. Nothing is stored, and
-the result depends only on the messages before it, so the prompt cache holds.
+a model that sees more equal steps ignores the notice. A step whose text was not
+said before stays. Nothing is stored. While a loop runs, the prompt cache holds
+up to its first run; after it, later turns send the same bytes again.
 Scope: backends the registry's `repeat_notice` names.
 """
 from __future__ import annotations
@@ -14,7 +15,7 @@ import logging
 import os
 from collections.abc import Iterator, Sequence
 from types import ModuleType
-from typing import Any
+from typing import Any, NamedTuple
 
 from litellm.integrations.custom_logger import CustomLogger
 
@@ -25,6 +26,9 @@ NOTICE = ("\n\n[Notice: this exact call has now run {count} times and returned t
           "time. Running it again gives no new information. Use the result you have: take a different "
           "step, or finish and report.]")
 PATCH_MARKER = "_ailocal_repeat_notice"
+
+#: OpenCode sends this for an old result; different results then look equal.
+CLEARED = "[Old tool result content cleared]"
 
 
 def _load_registry_module() -> ModuleType:
@@ -43,24 +47,39 @@ def _load_registry_module() -> ModuleType:
     return module
 
 
-def _steps(messages: Sequence[dict[str, Any]]) -> Iterator[tuple[str, int, int] | None]:
-    """Yield (calls and results, first index, last index) per answered turn.
+class _Step(NamedTuple):
+    """One answered turn: its calls, their results and what was said."""
+    key: str
+    first: int
+    last: int
+    said: set[str]
+    cleared: bool
 
-    None marks a user message. Call ids differ on every run and are left out.
+
+def _steps(messages: Sequence[dict[str, Any]]) -> Iterator[_Step | None]:
+    """Yield each answered turn in order, and None for a user message.
+
+    Call ids differ on every run, so the key leaves them out.
     """
-    first = 0
     calls: list[Any] = []
     results: list[Any] = []
+    said: set[str] = set()
+    first = 0
     for index, message in enumerate([*messages, {"role": "end"}]):
         if message.get("role") == "tool":
             results.append({k: v for k, v in message.items() if k not in ("id", "tool_call_id")})
             continue
         if calls and results:
-            yield json.dumps([calls, results], sort_keys=True, default=str), first, index - 1
-        calls, results = [c.get("function") for c in message.get("tool_calls") or []], []
-        first = index
+            yield _Step(json.dumps([calls, results], sort_keys=True, default=str), first, index - 1, said,
+                        any(r.get("content") == CLEARED for r in results))
+        if results or message.get("role") == "user":
+            calls, results = [], []
         if message.get("role") == "user":
             yield None
+        if not calls:
+            first, said = index, set()
+        calls = calls + [c.get("function") for c in message.get("tool_calls") or []]
+        said |= {str(message[k]) for k in ("content", "thinking") if message.get(k)}
 
 
 def with_repeat_notice(messages: Sequence[dict[str, Any]]) -> tuple[list[dict[str, Any]], int]:
@@ -72,25 +91,27 @@ def with_repeat_notice(messages: Sequence[dict[str, Any]]) -> tuple[list[dict[st
     """
     out: list[dict[str, Any] | None] = list(messages)
     runs: dict[str, tuple[int, int]] = {}
+    said: set[str] = set()
     repeat: slice | None = None
     new = count = 0
     for step in _steps(messages):
         if step is None:
             runs, repeat, count = {}, None, 0
             continue
-        key, first, last = step
-        seen, count = runs.get(key, (0, 0))
-        new += not count
+        seen, count = runs.get(step.key, (0, 0))
+        new += not count or step.cleared
         count = count + 1 if seen == new else 1
-        runs[key] = new, count
-        text = messages[last].get("content")
+        runs[step.key] = new, count
+        repeated_text = step.said <= said
+        said |= step.said
+        text = messages[step.last].get("content")
         if count == 1 or not isinstance(text, str):
             repeat = None
             continue
         if repeat:
             out[repeat] = [None] * (repeat.stop - repeat.start)
-        repeat = slice(first, last + 1)
-        out[last] = {**messages[last], "content": text + NOTICE.format(count=count)}
+        repeat = slice(step.first, step.last + 1) if repeated_text else None
+        out[step.last] = {**messages[step.last], "content": text + NOTICE.format(count=count)}
     return [m for m in out if m is not None], count
 
 
