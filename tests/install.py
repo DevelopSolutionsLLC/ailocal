@@ -342,7 +342,7 @@ def activation():
             except RuntimeError as e:
                 err = str(e)
         restored = target.read_bytes() == b"previous"
-        # The daemon gets the limits, and one that runs without them is replaced.
+        # The daemon gets the limits; one that runs without them is replaced.
         written, current = wrote.call_args.kwargs["env"], []
         for env in (I._ollama_env(), written):
             target.write_bytes(plistlib.dumps({"ProgramArguments": [str(target), "serve"], "EnvironmentVariables": env, "KeepAlive": True}))
