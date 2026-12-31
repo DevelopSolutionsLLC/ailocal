@@ -158,6 +158,17 @@ Windows are totals including the output reserve (K = 1,024 tokens). The 0.15 rol
 | allow two parallel Ollama requests where measured | `AILOCAL_OLLAMA_NUM_PARALLEL=2` in `.env.local`, then `ailocal install --yes` |
 | return to stock Ollama from the patched runtime | `ailocal install --yes --ollama-patch none` with a profile that does not require the patch |
 
+On an M3 or newer with macOS 26.4, the primary can run on Splash, which reads and writes faster than Ollama with the same model file. Add `engine = "splash"` to `[primary]` and `[fast]` and this section to the profile, then run `ailocal install`:
+
+```toml
+[splash]
+draft = {"repository" = "incoai/Qwen4-35B-A3B-DFlash2", "revision" = "c57d1bbcaafd9d1f76926faeec721d46328d4272"}
+max_memory_gb = 36  # the most Splash takes on the GPU
+reserve_gb = 70     # renders and Ollama models that are loaded at the same time
+```
+
+To go back, remove the `engine` lines and run `ailocal start`. No shipped profile uses Splash ([architecture](architecture.md#splash)).
+
 The patched Ollama runtime is built only for `--ollama-patch` or a role that declares it, and needs Go and Xcode's command-line tools; no shipped profile requires it.
 
 ## Defaults and claude-local variables

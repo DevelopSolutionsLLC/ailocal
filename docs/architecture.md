@@ -31,7 +31,7 @@ Inference always goes through LiteLLM; there is no direct-Ollama path for an age
 ## Environment
 
 ```
-~/.local/state/ailocal/env    ailocal's, generated    LITELLM_MASTER_KEY, SEARXNG_SECRET
+~/.local/state/ailocal/env    ailocal's, generated    LITELLM_MASTER_KEY, SEARXNG_SECRET, SPLASH_API_KEY
         +
 ~/.config/ailocal/.env.local  yours                   provider keys, overrides — WINS
 ```
@@ -75,6 +75,18 @@ Codex's `config.toml` is co-owned: regeneration preserves trust records, `[hooks
 | TLS sidecar (off loopback only) | `$AILOCAL_STATE/tls/server → /tls` | read-only: the server certificate and key, never the CA key |
 
 Generation completes before `docker compose up`; nothing regenerates a mounted asset while the stack runs. Callback modules are named by absolute path because LiteLLM resolves them relative to the config file. Profiles, client templates and the repository are not mounted. Ollama runs on the host at `OLLAMA_HOST`.
+
+## Splash
+
+A role with `engine = "splash"` is served by [Splash](https://github.com/incoai/splash) on `127.0.0.1:11435` instead of Ollama ([028](decisions.md#028-splash-can-serve-the-main-model-of-a-large-mac)). `splash.py` owns all of it: the release pinned in `deploy/splash/runtime.toml`, the draft model pinned in the profile, the launchd agent `com.ailocal.splash` and its key.
+
+- One server holds one model, so every role on Splash names the same model and source. `completion` stays on Ollama.
+- The weights are hard links to the blobs that Ollama imported, so they take no disk space. `ailocal stop`, or a profile without Splash, removes the links; Ollama's files stay.
+- The key is generated into `$AILOCAL_STATE/env` (0600). The agent reads it there at launch, because a launch agent's file is readable by every user.
+- `splash.max_memory_gb + splash.reserve_gb + 16` must fit in the Mac's memory. The reserve is for what runs at the same time: renders and the Ollama models that stay loaded. ailocal cannot see those, so a reserve that is too small passes the check and the Mac swaps.
+- Nothing falls back to Ollama. When Splash does not run, its aliases answer with an error, and `ailocal check` says why.
+- The proxy names it `custom_openai`: with LiteLLM 1.114.2 the `openai` and `hosted_vllm` providers send some requests without the role's output limit, and `hosted_vllm` loses "thinking off" (2026-12-31).
+- The repeat notice works on requests to Ollama only.
 
 ## Geometry
 
