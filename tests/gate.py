@@ -105,6 +105,8 @@ def _suites(full: bool) -> list:
             ("gateway: tool repair and proxy auth", [py, "tests/gateway.py"]),
             ("gateway in the proxy image: hook import, reasoning effort, tool identity, loop guard",
              ["/bin/bash", "tests/in-container.sh", "tests/gateway-impl.py"]),
+            ("one Splash model in memory, in the proxy image",
+             ["/bin/bash", "tests/in-container.sh", "tests/model-room.py"]),
             ("model guidance and delegation", [py, "tests/guidance.py"]),
             ("scratchpad hook: private, unescapable", [py, "tests/scratchpad.py"]),
             ("research MCP: network boundary, Brave key and budget, citations", [py, "tests/research.py"]),

@@ -498,8 +498,16 @@ def splash_roles(data: dict) -> dict[str, dict]:
             and data[r].get("enabled", True)}
 
 
+def splash_idle_release(keep_alive: object) -> str | None:
+    """Return a `keep_alive` as Splash takes it, or None if it cannot."""
+    text = str(keep_alive).strip().lower()
+    if text in ("-1", "forever", "persistent"):
+        return "off"
+    return text if re.fullmatch(r"[1-9]\d*[smh]", text) else None
+
+
 def _validate_splash(data: dict) -> None:
-    """Refuse Splash roles that one server with one model cannot hold."""
+    """Refuse Splash roles that its servers, one model each, cannot hold."""
     roles = splash_roles(data)
     if not roles:
         return      # The section may stay while the roles are back on Ollama.
@@ -509,14 +517,17 @@ def _validate_splash(data: dict) -> None:
             raise ProfileError(PROFILE_SCHEMA_INVALID, why)
 
     need("completion" not in roles, "completion.engine must be ollama: Splash does not serve autocomplete")
-    need(len({(cfg["active"], json.dumps(cfg.get("source"), sort_keys=True)) for cfg in roles.values()}) == 1,
-         f"the roles on Splash ({', '.join(roles)}) must name one model with one source")
-    source = next(iter(roles.values())).get("source") or {}
-    need("files" in source or "model" in source and "draft_model" not in source,
-         "a role on Splash needs a GGUF source without a draft model of its own")
+    main = [(cfg["active"], cfg.get("source")) for name, cfg in roles.items() if name != "cyber"]
+    need(all(held == main[0] for held in main), "primary and fast on Splash must name one model with one source")
+    for name, cfg in roles.items():
+        source = cfg.get("source") or {}
+        need("files" in source or "model" in source and "draft_model" not in source,
+             f"{name}.source on Splash must name GGUF files without a draft model of its own")
+        need(splash_idle_release(cfg.get("keep_alive")),
+             f'{name}.keep_alive on Splash must be one duration such as "20m" or "6h", or -1')
     section = data.get("splash")
-    need(isinstance(section, dict) and set(section) == {"draft", "max_memory_gb", "reserve_gb", "idle_release"},
-         "[splash] needs exactly draft, max_memory_gb, reserve_gb and idle_release")
+    need(isinstance(section, dict) and set(section) == {"draft", "max_memory_gb", "reserve_gb"},
+         "[splash] needs exactly draft, max_memory_gb and reserve_gb")
     draft = data["splash"]["draft"]
     need(isinstance(draft, dict) and set(draft) == {"repository", "revision"}
          and re.fullmatch(r"[\w.-]+/[\w.-]+", str(draft["repository"]))
@@ -525,8 +536,6 @@ def _validate_splash(data: dict) -> None:
     for name in ("max_memory_gb", "reserve_gb"):
         need(type(data["splash"][name]) is int and data["splash"][name] > 0,
              f"splash.{name} must be a positive integer")
-    need(re.fullmatch(r"off|[1-9]\d*[smh]", str(data["splash"]["idle_release"])),
-         'splash.idle_release must be "off" or a duration such as "10m" or "6h"')
 
 
 def _validate_guidance(data: dict) -> None:

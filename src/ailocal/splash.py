@@ -1,8 +1,10 @@
-"""Serve one GGUF model through Splash, beside Ollama, as a launchd agent.
+"""Serve GGUF models through Splash, beside Ollama, as launchd agents.
 
-Only roles with `engine = "splash"` use it. The weights are hard links to the
-blobs that Ollama imported under the profile's pin, so they take no disk space.
-Nothing here falls back to Ollama: without the server its aliases fail.
+Only roles with `engine = "splash"` use it. A server holds one model, the main
+or the cyber one, and the proxy's model_room hook lets one of them hold weights
+at a time. The weights are hard links to the blobs that Ollama imported under
+the profile's pin, so they take no disk space. Nothing here falls back to
+Ollama: without its server an alias fails.
 """
 from __future__ import annotations
 
@@ -14,6 +16,7 @@ import shutil
 import tarfile
 import tomllib
 import urllib.request
+from dataclasses import dataclass
 from pathlib import Path
 
 from . import environment, model_sources, policy
@@ -21,11 +24,6 @@ from .primitives import Unreachable, command_output, sha256_file, wait_until
 from .primitives import fetch as http_fetch
 from .report import ok, step, warn
 
-LABEL = "com.ailocal.splash"
-PORT = 11435
-URL = f"http://127.0.0.1:{PORT}"
-#: Where the proxy's container reaches it.
-CONTAINER_URL = f"http://host.docker.internal:{PORT}/v1"
 KEY = "SPLASH_API_KEY"
 #: Memory in GB that macOS and Docker keep beside every model.
 SYSTEM_GB = 16
@@ -43,16 +41,49 @@ class SplashError(RuntimeError):
     """A failed Splash step, worded for the operator."""
 
 
+@dataclass(frozen=True)
+class Server:
+    """One Splash process: the model that `serves` names, on its own port."""
+    name: str
+    port: int
+    serves: tuple[str, ...]
+
+    @property
+    def label(self) -> str:
+        return f"com.ailocal.splash-{self.name}"
+
+    @property
+    def url(self) -> str:
+        return f"http://127.0.0.1:{self.port}"
+
+    @property
+    def container_url(self) -> str:
+        """Where the proxy's container reaches it."""
+        return f"http://host.docker.internal:{self.port}/v1"
+
+    @property
+    def home(self) -> Path:
+        return _data() / self.name
+
+
+#: In start order: the main model loads last and stays in memory.
+SERVERS = (Server("cyber", 11436, ("cyber",)), Server("main", 11435, ("primary", "fast")))
+
+
+def server_of(role: str) -> Server:
+    return next(server for server in SERVERS if role in server.serves)
+
+
 def spec() -> dict:
     """Return the pinned release."""
     with (policy.data_root() / "deploy/splash/runtime.toml").open("rb") as stream:
         return tomllib.load(stream)
 
 
-def roles() -> dict[str, dict]:
-    """Return the active profile's roles on Splash, resolved."""
+def roles(server: Server | None = None) -> dict[str, dict]:
+    """Return the resolved roles on Splash, or those of one server."""
     return {name: role for name, role in policy.effective_summary()["roles"].items()
-            if role["enabled"] and role["engine"] == "splash"}
+            if role["enabled"] and role["engine"] == "splash" and (server is None or name in server.serves)}
 
 
 def settings() -> dict:
@@ -169,8 +200,8 @@ def _install_draft() -> None:
     ok("Splash draft model installed")
 
 
-def _link_weights(model: str) -> tuple[Path, Path | None]:
-    """Link the model's blobs as files; return its weights and projector."""
+def _link_weights(model: str, home: Path) -> tuple[Path, Path | None]:
+    """Link the model's blobs in `home`; return its weights and projector."""
     blobs = policy.ollama_model_store() / "blobs"
     digest = model_sources._digest(model)
     if not digest:
@@ -182,7 +213,7 @@ def _link_weights(model: str) -> tuple[Path, Path | None]:
     weights, projectors = kinds.values()
     if not weights or len(projectors) > 1:
         raise SplashError(f"{model} has {len(weights)} weight files and {len(projectors)} projectors in Ollama's store")
-    root = _data() / "weights" / digest.removeprefix("sha256:")[:16]
+    root = home / "weights" / digest.removeprefix("sha256:")[:16]
     root.mkdir(parents=True, exist_ok=True)
 
     def link(layer: dict, name: str) -> Path:
@@ -201,41 +232,62 @@ def _link_weights(model: str) -> tuple[Path, Path | None]:
     return named[0], link(projectors[0], "mmproj.gguf") if projectors else None
 
 
-def command() -> list[str]:
+def _seconds(idle: str) -> float:
+    return float("inf") if idle == "off" else int(idle[:-1]) * {"s": 1, "m": 60, "h": 3600}[idle[-1]]
+
+
+def command(server: Server) -> list[str]:
     """Return the server's command line for the active profile."""
-    served, own, root = roles(), settings(), runtime_dir()
+    served, own, root = roles(server), settings(), runtime_dir()
     model = next(iter(served.values()))["model"]
-    weights, projector = _link_weights(model)
+    weights, projector = _link_weights(model, server.home)
+    idle = [str(policy.splash_idle_release(role["keep_alive"])) for role in served.values()]
     return ["/bin/sh", "-c", WRAPPER, str(environment.generated_file()),
             str(root / "python/bin/python3"), "-B", "-m", "install.launcher", "serve",
             "--model", "local/" + model.replace(":", "-"), "--served-model-name", model,
             "--model-dir", str(weights), *(["--mmproj", str(projector)] if projector else ["--language-only"]),
             "--draft-model", str(_draft_dir()), "--offline", "--no-webui",
-            "--host", "127.0.0.1", "--port", str(PORT), "--allowed-host", "host.docker.internal",
+            "--host", "127.0.0.1", "--port", str(server.port), "--allowed-host", "host.docker.internal",
             # Without it the model ended 8 of 31 checks inside its thinking.
             "--strict-thinking", "auto",
             "--max-context", str(max(role["total_context"] for role in served.values())),
-            "--max-memory", f"{own['max_memory_gb']}G", "--idle-release", own["idle_release"]]
+            "--max-memory", f"{own['max_memory_gb']}G", "--idle-release", max(idle, key=_seconds)]
 
 
-def state() -> str:
+def _ask(server: Server, path: str, timeout: float, payload: dict | None = None) -> int:
+    """Return the status of a request with the server's own key."""
+    return http_fetch(server.url + path, payload=payload, timeout=timeout, direct=True,
+                      headers={"Authorization": f"Bearer {environment.value(KEY)}"})[0]
+
+
+def state(server: Server) -> str:
     """Return "ready", or what the server does instead.
 
     "not ready" is a live server that is short of memory or recovering; a
     restart would end its requests and load the model again.
     """
     try:
-        status, _ = http_fetch(f"{URL}/v1/models", timeout=5, direct=True,
-                               headers={"Authorization": f"Bearer {environment.value(KEY)}"})
+        status = _ask(server, "/v1/models", timeout=5)
         if status != 200:
             return f"answering {status} to its own key"
-        return "ready" if http_fetch(f"{URL}/ready", timeout=5, direct=True)[0] == 200 else "not ready"
+        return "ready" if http_fetch(f"{server.url}/ready", timeout=5, direct=True)[0] == 200 else "not ready"
     except Unreachable:
         return "not answering"
 
 
-def _alive() -> bool:
-    return state() in ("ready", "not ready")
+def _alive(server: Server) -> bool:
+    return state(server) in ("ready", "not ready")
+
+
+def _released(server: Server) -> bool:
+    """Ask the server to free its weights; return whether it holds none.
+
+    It refuses while it answers or loads. A later request loads them again.
+    """
+    try:
+        return _ask(server, "/v1/memory/release", payload={}, timeout=10) == 200
+    except Unreachable:
+        return True
 
 
 def install() -> None:
@@ -250,51 +302,74 @@ def install() -> None:
     _install_draft()
 
 
-def stop() -> bool:
-    """Unregister the server and drop its links; return whether there was one.
+def stop(*servers: Server) -> bool:
+    """Unregister these servers, or all; return whether one was registered.
 
-    A link that stays would hold the weights after `ollama rm`.
+    Their links go too: one that stays holds the weights after `ollama rm`.
     """
     from . import install as services
-    path = services.LA_DIR / f"{LABEL}.plist"
-    existed = path.exists()
-    if existed:
-        services._bootout(LABEL)
-        path.unlink()
-    shutil.rmtree(_data() / "weights", ignore_errors=True)
+    existed = False
+    for server in servers or SERVERS:
+        path = services.LA_DIR / f"{server.label}.plist"
+        if path.exists():
+            existed = True
+            services._bootout(server.label)
+            path.unlink()
+        shutil.rmtree(server.home / "weights", ignore_errors=True)
     return existed
 
 
-def start() -> None:
-    """Run the server the profile asks for, or remove one it no longer names.
-
-    A server that cannot run is unregistered, or launchd would retry for ever.
-    """
-    if not roles():
-        if stop():
-            ok("Splash stopped: no role of the profile uses it")
-        return
+def _launch(server: Server) -> None:
+    """Run one server, or keep the one that already runs this command."""
     from . import install as services
-    try:
-        if problem := host_problem():
-            raise SplashError(problem)
-        if not verify() or not (_draft_dir() / "model.safetensors").is_file():
-            raise SplashError("Splash is not installed for this profile; run ailocal install")
-        argv = command()
-        # A server that another start has just launched gets time to answer.
-        if not (services.agent_runs(LABEL, argv) and wait_until(_alive, 30, 1)):
-            services._write_agent(LABEL, argv, keep_alive=True, env={"SPLASH_DATA_DIR": str(_data() / "data")},
-                                  cwd=runtime_dir())
-            wait_until(lambda: state() == "ready", 120, 1)
-        if not _alive():
-            raise SplashError(f"Splash is {state()}; see {services.LOG_DIR / f'{LABEL}.err.log'}")
-    except (OSError, ValueError, SplashError):
+    argv = command(server)
+    # A server that another start has just launched gets time to answer.
+    if not (services.agent_runs(server.label, argv) and wait_until(lambda: _alive(server), 30, 1)):
+        others = [other for other in SERVERS if other != server]
+        if not wait_until(lambda: all(map(_released, others)), 60, 1):
+            raise SplashError("the other Splash model is answering and keeps its memory; run ailocal start "
+                              "when it has finished")
+        services._write_agent(server.label, argv, keep_alive=True,
+                              env={"SPLASH_DATA_DIR": str(server.home / "data")}, cwd=runtime_dir())
+        wait_until(lambda: state(server) == "ready", 120, 1)
+    if not _alive(server):
+        raise SplashError(f"it is {state(server)}; see {services.LOG_DIR / f'{server.label}.err.log'}")
+
+
+def start() -> None:
+    """Run the servers the profile asks for and remove the others.
+
+    A server that cannot run is unregistered, or launchd would retry for ever;
+    the other one stays.
+    """
+    wanted = [server for server in SERVERS if roles(server)]
+    for server in SERVERS:
+        if server not in wanted and stop(server):
+            ok(f"Splash's {server.name} server stopped: no role of the profile uses it")
+    if not wanted:
+        return
+    if problem := host_problem():
         stop()
-        raise
-    if state() != "ready":
-        raise SplashError("Splash runs but is not ready: memory is short or its engine is recovering")
+        raise SplashError(problem)
+    if not verify() or not (_draft_dir() / "model.safetensors").is_file():
+        stop()
+        raise SplashError("Splash is not installed for this profile; run ailocal install")
+    failed = []
+    for server in wanted:
+        aliases = ", ".join(f"ailocal-{name}" for name in roles(server))
+        try:
+            _launch(server)
+        except (OSError, ValueError, SplashError) as error:
+            stop(server)
+            failed.append(f"{aliases}: {error}")
+            continue
+        if state(server) == "ready":
+            ok(f"Splash serves {aliases}")
+        else:
+            failed.append(f"{aliases}: Splash runs but is not ready: memory is short or its engine is recovering")
     _prune(runtime_dir())
-    ok(f"Splash serves {', '.join('ailocal-' + name for name in roles())}")
+    if failed:
+        raise SplashError("; ".join(failed))
 
 
 def remove() -> None:

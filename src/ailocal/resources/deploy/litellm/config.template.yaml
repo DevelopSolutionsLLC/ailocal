@@ -115,6 +115,9 @@ litellm_settings:
     # proxy fetch any URL (GHSA-xxg4-3v2c-w2vc, #208). Before every other hook
     # so nothing acts on a refused request; retain until upstream is verified.
     - /app/config/hooks/request_guard.proxy_handler_instance
+    # Asks the other Splash server to free its model before a request goes to
+    # one of them (#275). Does nothing on a tier without Splash.
+    - /app/config/hooks/model_room.proxy_handler_instance
     # Client compatibility endpoints LiteLLM does not implement. Claude Code
     # derives auxiliary Anthropic-shaped probes from ANTHROPIC_BASE_URL, so they
     # land here: `HEAD /api/hello` 404'd on every startup. Adds a static, unauth'd,

@@ -190,7 +190,7 @@ def _ollama_params(info: dict) -> list[str]:
     return params
 
 
-def _splash_params(info: dict) -> list[str]:
+def _splash_params(role: str, info: dict) -> list[str]:
     """Return the litellm_params that call Splash.
 
     `custom_openai` sends chat, Responses and Messages requests alike to chat
@@ -207,7 +207,7 @@ def _splash_params(info: dict) -> list[str]:
         body["chat_template_kwargs"] = {"enable_thinking": False}
     return [
         f"      model: custom_openai/{backend_of(info)}",
-        f"      api_base: {splash.CONTAINER_URL}",
+        f"      api_base: {splash.server_of(role).container_url}",
         f"      api_key: os.environ/{splash.KEY}",
         *(f"      {key}: {info[key]}" for key in ("temperature", "top_p", "presence_penalty")
           if info.get(key) not in (None, "")),
@@ -232,7 +232,7 @@ def gen_role_block(role: str, info: dict) -> str:
         raise SystemExit(f"invalid geometry: {role} declares no max_output")
 
     params = [f"  - model_name: {mn(role)}", f"    litellm_params:",
-              *(_splash_params(info) if info.get("engine") == "splash" else _ollama_params(info))]
+              *(_splash_params(role, info) if info.get("engine") == "splash" else _ollama_params(info))]
 
     mi = [
         f"    model_info:",
