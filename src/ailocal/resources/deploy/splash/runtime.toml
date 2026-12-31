@@ -1,0 +1,7 @@
+# The Splash release that serves a role with `engine = "splash"`.
+# The checksum comes from the same release as the archive, so this pin is trust
+# on first use: read the release notes and wait some days before moving it.
+version = "1.9.3"
+commit = "0f6074d4fb75d46f692ba410fe993916ae7b6cec"
+url = "https://github.com/incoai/splash/releases/download/1.9.3/splash-1.9.3-arm64-macos26.tar.gz"
+sha256 = "d6af21edb269290b286c270b1e5f9e866561f49c56eb65f7e15e3ed6d1b19756"

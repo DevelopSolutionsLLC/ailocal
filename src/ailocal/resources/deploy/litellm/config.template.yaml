@@ -192,16 +192,17 @@ litellm_settings:
   # Rewrites a client's native web_search tool into a SearXNG call.
   #
   # enabled_providers matches the BACKEND deployment's provider, not the
-  # inbound client's API dialect. Every model here is ollama_chat/*, so this
-  # MUST be ollama_chat: `anthropic` matches nothing and silently disables web
-  # search with no error logged. Do not delete the key or set it empty either --
-  # both close every gate. Explicit provider names only.
+  # inbound client's API dialect: ollama_chat for a role on Ollama,
+  # custom_openai for one on Splash. A provider that is missing here silently
+  # loses web search with no error logged. Do not delete the key or set it empty
+  # either -- both close every gate. Explicit provider names only.
   #
   # Anthropic's server_tool_use block is not re-emitted downstream, so clients
   # render a "0 searches" count even when retrieval worked.
   websearch_interception_params:
     enabled_providers:
       - ollama_chat
+      - custom_openai
     search_tool_name: searxng-search
   # No response cache — coding agents almost never send byte-identical requests.
 

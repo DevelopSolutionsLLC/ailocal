@@ -584,7 +584,8 @@ def _write_ollama_setenv_agent() -> None:
 
 def _write_agent(label: str, program: list[str], *, keep_alive: bool = False,
                  env: dict | None = None, calendar: dict | None = None,
-                 watch: list[str] | None = None, interval: int | None = None) -> Path:
+                 watch: list[str] | None = None, interval: int | None = None,
+                 cwd: Path | None = None) -> Path:
     LA_DIR.mkdir(parents=True, exist_ok=True)
     LOG_DIR.mkdir(parents=True, exist_ok=True)
     plist = {"Label": label, "ProgramArguments": program, "RunAtLoad": True,
@@ -594,6 +595,8 @@ def _write_agent(label: str, program: list[str], *, keep_alive: bool = False,
         plist["EnvironmentVariables"] = env
     if keep_alive:
         plist.update(KeepAlive=True, ThrottleInterval=10, ProcessType="Interactive")
+    if cwd:
+        plist["WorkingDirectory"] = str(cwd)
     if watch:
         plist["WatchPaths"] = watch
     if interval:
@@ -617,6 +620,17 @@ def _write_agent(label: str, program: list[str], *, keep_alive: bool = False,
             detail = (started.stderr or started.stdout or "start pending").strip()[:300]
             warn(f"launchd start request for {label}: {detail}; verifying readiness")
     return path
+
+
+def agent_runs(label: str, program: list[str]) -> bool:
+    """Return whether launchd runs `label` with exactly this command."""
+    try:
+        with (LA_DIR / f"{label}.plist").open("rb") as stream:
+            if plistlib.load(stream).get("ProgramArguments") != program:
+                return False
+    except (OSError, ValueError):
+        return False
+    return "state = running" in command_output("launchctl", "print", f"gui/{os.getuid()}/{label}")
 
 
 #: Restart com.ailocal.ollama after a cask upgrade (#76) or a freeze (#253).
@@ -756,6 +770,8 @@ def remove_login_agents() -> None:
     _clear_legacy_app_override()
     for line in prune_owned_runtimes():
         print(f"  {line}")
+    from . import splash
+    splash.remove()
 
 
 def prune_owned_runtimes() -> list[str]:
@@ -947,6 +963,8 @@ def pull_models() -> int:
     roles = policy.effective_summary()["roles"]
     wanted: dict[str, list[str]] = {}
     sources = {}
+    # A load check would put a second copy beside the one Splash holds.
+    on_ollama = {cfg["model"] for cfg in roles.values() if cfg.get("engine", "ollama") == "ollama"}
     for cap, cfg in sorted(roles.items()):
         if cfg.get("enabled", True):
             wanted.setdefault(cfg["model"], []).append(cap)
@@ -990,9 +1008,10 @@ def pull_models() -> int:
         if size_of(tag)[1]:
             # A second load would evict it from under the session using it.
             in_use = tag in loaded()
-            succeeded = in_use or verify_load(tag)
+            succeeded = in_use or tag not in on_ollama or verify_load(tag)
             if succeeded:
-                ok(f"{tag}  (already installed; {'in use' if in_use else 'load checked'})")
+                state = "in use" if in_use else "load checked" if tag in on_ollama else "served by Splash"
+                ok(f"{tag}  (already installed; {state})")
         else:
             if tag in sources:
                 from .model_sources import install as import_model
@@ -1502,7 +1521,7 @@ def cmd_install(argv: list[str]) -> int:
     step("Pulling pinned Docker images")
     try:
         runtime.compose("pull")
-        if runtime.cmd_start([]):
+        if runtime.cmd_start(["--before-models"]):
             warn("The proxy did not answer yet; the models are installed next and the check at the end decides. "
                  "Its messages: docker logs ailocal-litellm")
     except subprocess.SubprocessError:
@@ -1512,6 +1531,14 @@ def cmd_install(argv: list[str]) -> int:
 
     if pull_models():
         step("Model installation needs attention")
+        return 1
+
+    from . import splash
+    try:
+        splash.install()
+        splash.start()
+    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
+        warn(f"Splash is not serving ({error}); its roles answer with an error until it does")
         return 1
 
     # --yes never edits existing user files (~/.zshrc, VS Code, OpenCode's

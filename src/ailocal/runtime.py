@@ -253,6 +253,9 @@ def _remaining(delta: timedelta) -> str:
 
 def _state(cap: dict, loaded: dict, now: datetime) -> tuple[str, str]:
     """Return persistent | loaded | idle; a far-future expiry is pinned."""
+    if cap.get("engine") == "splash":
+        from . import splash
+        return ("Splash, ready", GREEN) if splash.ready() else ("Splash, not answering", RED)
     m = _find(loaded, cap["backend"])
     if not m:
         return "idle", YELLOW
@@ -433,6 +436,14 @@ def cmd_start(argv: list[str]) -> int:
                 warn(f"the TLS sidecar did not answer: {tls.probe(lan)}")
                 print("  Check logs: docker logs ailocal-tls")
                 answered = False
+    # A first install starts the proxy before it has the models.
+    if "--before-models" not in argv:
+        from . import splash
+        try:
+            splash.start()
+        except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
+            bad(f"Splash is not serving: {error}")
+            answered = False
     if not answered:
         step("ailocal did not start completely")
         return 1
@@ -463,6 +474,9 @@ def cmd_stop(argv: list[str]) -> int:
             print("Aborted.")
             return 1  # declined is not success
     step("Stopping ailocal services")
+    from . import splash
+    if splash.stop():
+        ok("Splash stopped.")
     if remove_volumes:
         compose("down", "--volumes", "--remove-orphans")
         ok("Services stopped and volumes removed.")
@@ -723,6 +737,9 @@ def _verbose() -> None:
     for c in caps:
         print(_c(c["role"], CYAN))
         print(f"  Model:      {c['backend']}")
+        if c.get("engine") == "splash":
+            print(f"  Engine:     {_c(*_state(c, loaded, now))}\n")
+            continue
         m = _find(loaded, c["backend"])
         if not m:
             print(f"  Loaded:     {_c('No', YELLOW)}")

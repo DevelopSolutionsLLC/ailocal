@@ -227,7 +227,7 @@ def checked_models():
 
 def silent_start():
     """Return exit code and success message of starts nothing answers."""
-    from ailocal import generation, opencode_setup, runtime, tls
+    from ailocal import generation, opencode_setup, runtime, splash, tls
     got = {}
     for label, (ready, lan, problem) in {"proxy silent": (False, "", ""), "sidecar silent": (True, "192.168.1.9", "no answer")}.items():
         out = io.StringIO()
@@ -235,7 +235,7 @@ def silent_start():
                 po(runtime, "_require_tls", return_value=(lan, [])), po(runtime, "_preflight"), po(generation, "main", return_value=0), \
                 po(runtime, "_running", return_value=[]), po(runtime, "compose"), po(runtime, "_config_fingerprint", return_value="x"), \
                 po(runtime, "wait_ready", return_value=ready), po(tls, "url", return_value="https://lan"), po(tls, "probe", return_value=problem), \
-                po(tls, "trust_note", return_value="ca"), po(opencode_setup, "refresh"), po(I.time, "sleep"), contextlib.redirect_stdout(out):
+                po(tls, "trust_note", return_value="ca"), po(opencode_setup, "refresh"), po(splash, "start"), po(I.time, "sleep"), contextlib.redirect_stdout(out):
             got[label] = runtime.cmd_start([]), "ailocal is running" in out.getvalue()
     return got
 

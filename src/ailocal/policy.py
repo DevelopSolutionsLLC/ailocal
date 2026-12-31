@@ -7,6 +7,7 @@ TOML because tomllib rejects duplicate keys and tables (ADR 010).
 """
 from __future__ import annotations
 
+import json
 import os
 import re
 import shutil
@@ -105,7 +106,7 @@ RETIRED_ROLES = {"architecture": "primary", "implementation": "primary", "review
 RETIRED_ROLE_SECTIONS = tuple(RETIRED_ROLES)
 #: Non-capability sections. Retired ones stay valid: installed user profiles
 #: keep them and are never rewritten, so inert must not mean invalid.
-NON_ROLE_SECTIONS = ("compaction", "embeddings", "model_guidance")
+NON_ROLE_SECTIONS = ("compaction", "embeddings", "model_guidance", "splash")
 
 #: Retired fields, accepted and ignored: unknown fields are errors, and
 #: installed user profiles still carry these.
@@ -141,13 +142,17 @@ def selection_name_error(name: object) -> str | None:
 #: Ambiguous (total vs input) → an error, never guessed.
 LEGACY_CONTEXT_FIELD = "context"
 
+#: Servers a role may name in `engine`; the first serves a role without one.
+ENGINES = ("ollama", "splash")
+
 #: Optional, with their current behaviour when absent:
+#:   engine         -> "ollama"
 #:   reasoning      -> None; generation treats absent as non-thinking
 #:   temperature/top_p/top_k/repeat_penalty -> None; omitted from params
 #:   num_predict    -> DERIVED from max_output by geometry(); never configured
 #:   keep_alive     -> None; omitted, Ollama default applies
 #:   preferred/purpose/strengths/weaknesses -> [] (documentation only)
-OPTIONAL_ROLE_FIELDS = ("provider", "source", "runtime_patch", "stop", "max_output", "reasoning", "temperature",
+OPTIONAL_ROLE_FIELDS = ("engine", "provider", "source", "runtime_patch", "stop", "max_output", "reasoning", "temperature",
                         "top_p", "top_k", "min_p", "presence_penalty",
                         "repeat_penalty", "keep_alive", "draft_num_predict",
                         "preferred", "purpose", "strengths",
@@ -483,7 +488,45 @@ def load_profile(tier: str, repo_root: Path | str | None = None) -> dict:
     for r in present:
         _validate_role(r, data[r])
     _validate_guidance(data)
+    _validate_splash(data)
     return data
+
+
+def splash_roles(data: dict) -> dict[str, dict]:
+    """Return the enabled roles that a profile serves through Splash."""
+    return {r: data[r] for r in ROLES if r in data and data[r].get("engine") == "splash"
+            and data[r].get("enabled", True)}
+
+
+def _validate_splash(data: dict) -> None:
+    """Refuse Splash roles that one server with one model cannot hold."""
+    roles = splash_roles(data)
+    if not roles:
+        return      # The section may stay while the roles are back on Ollama.
+
+    def need(met: object, why: str) -> None:
+        if not met:
+            raise ProfileError(PROFILE_SCHEMA_INVALID, why)
+
+    need("completion" not in roles, "completion.engine must be ollama: Splash does not serve autocomplete")
+    need(len({(cfg["active"], json.dumps(cfg.get("source"), sort_keys=True)) for cfg in roles.values()}) == 1,
+         f"the roles on Splash ({', '.join(roles)}) must name one model with one source")
+    source = next(iter(roles.values())).get("source") or {}
+    need("files" in source or "model" in source and "draft_model" not in source,
+         "a role on Splash needs a GGUF source without a draft model of its own")
+    section = data.get("splash")
+    need(isinstance(section, dict) and set(section) - {"idle_release"} == {"draft", "max_memory_gb", "reserve_gb"},
+         "[splash] needs draft, max_memory_gb and reserve_gb, and may hold idle_release")
+    draft = data["splash"]["draft"]
+    need(isinstance(draft, dict) and set(draft) == {"repository", "revision"}
+         and re.fullmatch(r"[\w.-]+/[\w.-]+", str(draft["repository"]))
+         and re.fullmatch(r"[0-9a-f]{40}", str(draft["revision"])),
+         "splash.draft needs a repository and a 40-character revision")
+    for name in ("max_memory_gb", "reserve_gb"):
+        need(type(data["splash"][name]) is int and data["splash"][name] > 0,
+             f"splash.{name} must be a positive integer")
+    need(re.fullmatch(r"off|[1-9]\d*[smh]", str(data["splash"].get("idle_release", "10m"))),
+         'splash.idle_release must be "off" or a duration such as "10m"')
 
 
 def _validate_guidance(data: dict) -> None:
@@ -588,6 +631,8 @@ def _validate_role(role: str, cfg: object) -> None:
     if draft is not None and (type(draft) is not int or draft < 0):
         raise ProfileError(PROFILE_SCHEMA_INVALID,
                            f"{role}.draft_num_predict must be a nonnegative integer")
+    if cfg.get("engine", ENGINES[0]) not in ENGINES:
+        raise ProfileError(PROFILE_SCHEMA_INVALID, f"{role}.engine must be one of: {', '.join(ENGINES)}")
     if cfg.get("runtime_patch") is not None and cfg["runtime_patch"] != ollama_patch_spec()["id"]:
         raise ProfileError(PROFILE_SCHEMA_INVALID, f"{role}.runtime_patch is unsupported")
     if cfg.get("stop") is not None and (
@@ -694,6 +739,7 @@ def resolve_role(tier: str, role: str, repo_root: Path | str | None = None, _dat
     out["context"] = out["total_context"]
     for f in OPTIONAL_ROLE_FIELDS:
         out[f] = cfg.get(f)
+    out["engine"] = cfg.get("engine") or ENGINES[0]
     out["guidance"] = guidance_for(data, role)
     return out
 

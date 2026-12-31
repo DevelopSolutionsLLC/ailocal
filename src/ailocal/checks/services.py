@@ -333,6 +333,24 @@ def check_ollama() -> CheckResult:
                        remediation="Start Ollama, then: ailocal start")
 
 
+def check_splash() -> list[CheckResult]:
+    """Check the server that roles with `engine = "splash"` depend on."""
+    from .. import primitives, splash
+    if not splash.roles():
+        return []
+    if problem := splash.host_problem():
+        return [CheckResult("splash", FAIL, "this Mac cannot run the profile's Splash roles", problem)]
+    if not splash.verify():
+        return [CheckResult("splash", FAIL, "the Splash runtime is absent or modified", remediation="ailocal install")]
+    if not splash.ready():
+        return [CheckResult("splash", FAIL, "Splash is not answering", remediation="ailocal start")]
+    status, _ = primitives.fetch(f"{splash.URL}/v1/models", direct=True)
+    if status != 401:
+        return [CheckResult("splash", FAIL, f"Splash answered {status} to a request without a key")]
+    return [CheckResult("splash", PASS, f"Splash {splash.spec()['version']} serves {', '.join(splash.roles())}, "
+                        "verified, and refuses a request without its key")]
+
+
 def check_models_present(required: list[str]) -> CheckResult:
     installed = ollama_installed()
     missing = [m for m in required
