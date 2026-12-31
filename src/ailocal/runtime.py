@@ -253,6 +253,9 @@ def _remaining(delta: timedelta) -> str:
 
 def _state(cap: dict, loaded: dict, now: datetime) -> tuple[str, str]:
     """Return persistent | loaded | idle; a far-future expiry is pinned."""
+    if cap.get("engine") == "llama-server":
+        from . import completion
+        return f"llama-server, {(now_is := completion.state())}", GREEN if now_is == "ready" else RED
     if cap.get("engine") == "splash":
         from . import splash
         return f"Splash, {(now_is := splash.state(splash.server_of(cap['name'])))}", GREEN if now_is == "ready" else RED
@@ -366,6 +369,9 @@ def _preflight() -> None:
         raise _fail("Docker daemon is not running. Start Docker Desktop and retry.")
     ok("Docker daemon running")
 
+    if not policy.uses_ollama():
+        ok("Ollama is turned off (AILOCAL_OLLAMA)")
+        return
     policy.ollama_binary()  # fail explicitly if the selected owned runtime is absent/modified
     tags = _get(f"{OLLAMA}/api/tags")
     if tags is None:
@@ -378,7 +384,7 @@ def _preflight() -> None:
     ok("Ollama daemon responding")
 
     present = {m.get("name", "") for m in json.loads(tags).get("models", [])}
-    required = {r["model"] for r in policy.effective_summary()["roles"].values()}
+    required = {r["model"] for r in policy.effective_summary()["roles"].values() if r["engine"] == "ollama"}
     missing = sorted(m for m in required
                      if m not in present and f"{m}:latest" not in present)
     if missing:
@@ -386,6 +392,18 @@ def _preflight() -> None:
         print("  Run ailocal install to pull the full model set.")
     else:
         ok("Required Ollama models present")
+
+
+def start_engines() -> list[str]:
+    """Run the engines beside Ollama that the profile names; return failures."""
+    from . import completion, splash
+    problems = []
+    for name, engine in (("Splash", splash), ("llama-server", completion)):
+        try:
+            engine.start()
+        except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
+            problems.append(f"{name} is not serving: {error}")
+    return problems
 
 
 def cmd_start(argv: list[str]) -> int:
@@ -438,11 +456,8 @@ def cmd_start(argv: list[str]) -> int:
                 answered = False
     # A first install starts the proxy before it has the models.
     if "--before-models" not in argv:
-        from . import splash
-        try:
-            splash.start()
-        except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
-            bad(f"Splash is not serving: {error}")
+        for problem in start_engines():
+            bad(problem)
             answered = False
     if not answered:
         step("ailocal did not start completely")
@@ -474,9 +489,11 @@ def cmd_stop(argv: list[str]) -> int:
             print("Aborted.")
             return 1  # declined is not success
     step("Stopping ailocal services")
-    from . import splash
+    from . import completion, splash
     if splash.stop():
         ok("Splash stopped.")
+    if completion.stop():
+        ok("The autocomplete server stopped.")
     if remove_volumes:
         compose("down", "--volumes", "--remove-orphans")
         ok("Services stopped and volumes removed.")
@@ -593,7 +610,7 @@ def cmd_teardown(argv: list[str]) -> int:
     print("    • All ailocal containers and volumes (the Docker network goes with them)")
     print("    • The ailocal login agents, the OLLAMA_* session environment they published,")
     print("      and their logs under ~/Library/Logs/ailocal")
-    print("    • Every intact owned patched Ollama runtime, and Splash with its draft model")
+    print("    • Every intact owned patched Ollama runtime, llama-server, and Splash with its draft model")
     print("    • Generated client presets in ailocal's roots")
     print("    • The OpenCode that ailocal installed, and its provider in OpenCode's settings")
     print("    • ailocal's lines in ~/.zshrc, its Copilot instruction file and MCP entries,")
@@ -602,7 +619,8 @@ def cmd_teardown(argv: list[str]) -> int:
     print("      recorded values (Docker Desktop restarts once if any do)")
     if remove_images:
         print("    • All pulled Docker images")
-    print(f"\n  Your configuration in {policy.config_root()} and the model store are NOT touched.")
+    print(f"\n  Your configuration in {policy.config_root()}, Ollama's model store and")
+    print(f"  the weights in {policy.weights_root()} are NOT touched.")
     print("  To rebuild: ailocal install, then ailocal clients for ~/.zshrc, VS Code and OpenCode,")
     print("  and ailocal docker apply for the Docker Desktop settings.\n")
     if not _confirm("Proceed?"):
@@ -737,7 +755,7 @@ def _verbose() -> None:
     for c in caps:
         print(_c(c["role"], CYAN))
         print(f"  Model:      {c['backend']}")
-        if c.get("engine") == "splash":
+        if c.get("engine") != "ollama":
             print(f"  Engine:     {_c(*_state(c, loaded, now))}\n")
             continue
         m = _find(loaded, c["backend"])

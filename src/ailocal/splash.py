@@ -2,46 +2,30 @@
 
 Only roles with `engine = "splash"` use it. A server holds one model, the main
 or the cyber one, and the proxy's model_room hook lets one of them hold weights
-at a time. The weights are hard links to the blobs that Ollama imported under
-the profile's pin, so they take no disk space. Nothing here falls back to
-Ollama: without its server an alias fails.
+at a time. ailocal keeps the weights itself, by pinned revision. Nothing here
+falls back to Ollama: without its server an alias fails.
 """
 from __future__ import annotations
 
 import contextlib
 import json
-import os
 import platform
 import re
 import shutil
-import tarfile
 import tomllib
-import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import environment, model_sources, policy
-from .primitives import Unreachable, command_output, sha256_file, wait_until
+from . import engine_runtime, environment, model_sources, policy
+from .engine_runtime import KEY, EngineError
+from .primitives import Unreachable, command_output, wait_until
 from .primitives import fetch as http_fetch
 from .report import ok, step, warn
 
-KEY = "SPLASH_API_KEY"
 #: Memory in GB that macOS and Docker keep beside every model.
 SYSTEM_GB = 16
 #: The oldest macOS that the pinned engine is built for.
 MIN_MACOS = [26, 4]
-
-#: Launch agents are world-readable, so the key comes from the 0600 file.
-WRAPPER = f"""\
-{KEY}=$(/usr/bin/sed -n 's/^{KEY}=//p' "$0")
-[ -n "${KEY}" ] || {{ echo "no {KEY} in $0; run ailocal install" >&2; exit 78; }}
-export {KEY}
-exec "$@"
-"""
-
-
-class SplashError(RuntimeError):
-    """A failed Splash step, worded for the operator."""
 
 
 @dataclass(frozen=True)
@@ -95,12 +79,7 @@ def settings() -> dict:
 
 
 def runtime_dir() -> Path:
-    return _runtimes() / spec()["version"]
-
-
-def _runtimes() -> Path:
-    """Return a root apart from Ollama's, which prunes what it does not own."""
-    return policy.ollama_runtime_root().parent / "splash"
+    return engine_runtime.root_of("splash") / spec()["version"]
 
 
 def _data() -> Path:
@@ -108,7 +87,7 @@ def _data() -> Path:
 
 
 def _drafts() -> Path:
-    return _runtimes().with_name("splash-draft")
+    return engine_runtime.root_of("splash-draft")
 
 
 def _draft_dir() -> Path:
@@ -140,65 +119,13 @@ def host_problem(ram_gb: float | None = None, wired_limit_mb: str | None = None)
     return None
 
 
-def _inventory(root: Path) -> dict[str, str]:
-    """Hash every file; a link counts by its target."""
-    return {str(p.relative_to(root)): f"-> {os.readlink(p)}" if p.is_symlink() else sha256_file(p)
-            for p in sorted(root.rglob("*"))
-            if (p.is_symlink() or p.is_file()) and p != root / "receipt.json"}
-
-
-def _intact(root: Path) -> str | None:
-    """Return the archive checksum of an unmodified runtime, or None.
-
-    It finds damage, not a change by someone who also rewrites the receipt.
-    """
-    try:
-        receipt = json.loads((root / "receipt.json").read_text())
-        return receipt["sha256"] if receipt["owner"] == "ailocal" and receipt["files"] == _inventory(root) else None
-    except (OSError, ValueError, KeyError, TypeError):
-        return None
-
-
 def verify() -> bool:
     """Return whether the installed runtime is the pinned one, unmodified."""
-    return _intact(runtime_dir()) == spec()["sha256"]
+    return engine_runtime.intact(runtime_dir()) == spec()["sha256"]
 
 
-def _prune(keep: Path | None = None) -> list[Path]:
-    """Remove intact runtimes other than `keep`; return the modified ones."""
-    others = [p for p in _runtimes().iterdir() if p != keep] if _runtimes().is_dir() else []
-    for path in others:
-        if _intact(path):
-            shutil.rmtree(path)
-    return [path for path in others if path.exists()]
-
-
-def _install_runtime() -> None:
-    pin, root = spec(), runtime_dir()
-    if verify():
-        return
-    if root.exists():
-        raise SplashError(f"{root} is not the release ailocal installed; look at it, delete it, then retry")
-    work = root.with_name(root.name + ".incoming")
-    shutil.rmtree(work, ignore_errors=True)
-    work.mkdir(parents=True)
-    try:
-        archive = work / "archive.tar.gz"
-        with urllib.request.urlopen(pin["url"], timeout=60) as response, archive.open("wb") as stream:
-            shutil.copyfileobj(response, stream, 1024 * 1024)
-        if sha256_file(archive) != pin["sha256"]:
-            raise SplashError(f"Splash {pin['version']}: the archive differs from the pinned checksum")
-        with tarfile.open(archive) as bundle:
-            bundle.extractall(work / "out", filter="data")
-        tops = list((work / "out").iterdir())
-        if len(tops) != 1 or json.loads((tops[0] / "release.json").read_text()).get("commit") != pin["commit"]:
-            raise SplashError(f"Splash {pin['version']}: the archive is not the pinned commit")
-        (tops[0] / "receipt.json").write_text(json.dumps(
-            {"owner": "ailocal", "sha256": pin["sha256"], "files": _inventory(tops[0])}, indent=1))
-        tops[0].rename(root)
-    finally:
-        shutil.rmtree(work, ignore_errors=True)
-    ok(f"Splash {pin['version']} installed")
+def _pinned(unpacked: Path) -> bool:
+    return json.loads((unpacked / "release.json").read_text()).get("commit") == spec()["commit"]
 
 
 def _install_draft() -> None:
@@ -212,49 +139,22 @@ def _install_draft() -> None:
     ok("Splash draft model installed")
 
 
-def _link_weights(model: str, home: Path) -> tuple[Path, Path | None]:
-    """Link the model's blobs in `home`; return its weights and projector."""
-    blobs = policy.ollama_model_store() / "blobs"
-    digest = model_sources._digest(model)
-    if not digest:
-        raise SplashError(f"Ollama does not answer or does not list {model}; start Ollama, or run ailocal install")
-    layers = json.loads((blobs / f"sha256-{digest.removeprefix('sha256:')}").read_text())["layers"]
-    kinds = {"application/vnd.ollama.image.model": [], "application/vnd.ollama.image.projector": []}
-    for layer in layers:
-        kinds.get(layer["mediaType"], []).append(layer)
-    weights, projectors = kinds.values()
-    if not weights or len(projectors) > 1:
-        raise SplashError(f"{model} has {len(weights)} weight files and {len(projectors)} projectors in Ollama's store")
-    root = home / "weights" / digest.removeprefix("sha256:")[:16]
-    root.mkdir(parents=True, exist_ok=True)
-
-    def link(layer: dict, name: str) -> Path:
-        # Splash finds the parts of a split GGUF by their published names.
-        path, blob = root / name, blobs / layer["digest"].replace(":", "-")
-        if not (path.exists() and path.samefile(blob)):
-            path.unlink(missing_ok=True)
-            os.link(blob, path)
-        return path
-
-    named = [link(layer, Path(layer.get("from") or "").name if len(weights) > 1 else "model.gguf")
-             for layer in weights]
-    for old in root.parent.iterdir():
-        if old != root:
-            shutil.rmtree(old)      # Links only; Ollama's store keeps its files.
-    return named[0], link(projectors[0], "mmproj.gguf") if projectors else None
-
-
-def _seconds(idle: str) -> float:
-    return float("inf") if idle == "off" else int(idle[:-1]) * {"s": 1, "m": 60, "h": 3600}[idle[-1]]
+def _weights(model: str, source: dict) -> tuple[Path, Path | None]:
+    """Return the stored weights, by the first part, and the projector."""
+    paths = model_sources.stored(source)
+    if not paths:
+        raise EngineError(f"the files of {model} are not in {policy.weights_root()}; run ailocal install")
+    heads = [path for path in paths if "mmproj" in path.name]
+    return min(path for path in paths if path not in heads), heads[0] if heads else None
 
 
 def command(server: Server) -> list[str]:
     """Return the server's command line for the active profile."""
     served, own, root = roles(server), settings(), runtime_dir()
     model = next(iter(served.values()))["model"]
-    weights, projector = _link_weights(model, server.home)
+    weights, projector = _weights(model, next(iter(served.values()))["source"])
     idle = [str(policy.splash_idle_release(role["keep_alive"])) for role in served.values()]
-    return ["/bin/sh", "-c", WRAPPER, str(environment.generated_file()),
+    return ["/bin/sh", "-c", engine_runtime.wrapper(KEY), str(environment.generated_file()),
             str(root / "python/bin/python3"), "-B", "-m", "install.launcher", "serve",
             "--model", "local/" + model.replace(":", "-"), "--served-model-name", model,
             "--model-dir", str(weights), *(["--mmproj", str(projector)] if projector else ["--language-only"]),
@@ -263,7 +163,7 @@ def command(server: Server) -> list[str]:
             # Without it the model ended 8 of 31 checks inside its thinking.
             "--strict-thinking", "auto",
             "--max-context", str(max(role["total_context"] for role in served.values())),
-            "--max-memory", f"{own['max_memory_gb']}G", "--idle-release", max(idle, key=_seconds)]
+            "--max-memory", f"{own['max_memory_gb']}G", "--idle-release", max(idle, key=policy.idle_seconds)]
 
 
 def _ask(server: Server, path: str, timeout: float, payload: dict | None = None) -> int:
@@ -309,22 +209,24 @@ def install() -> None:
     A profile without a Splash role needs neither, so they are deleted.
     """
     if not roles():
-        if _runtimes().is_dir() or _drafts().is_dir():
+        if engine_runtime.root_of("splash").is_dir() or _drafts().is_dir():
             remove()
         return
     step("Splash")
     if problem := host_problem():
-        raise SplashError(problem)
+        raise EngineError(problem)
     environment.ensure_generated()
-    _install_runtime()
+    engine_runtime.install("Splash", spec(), runtime_dir(), _pinned)
     _install_draft()
+    for role in roles().values():
+        model_sources.store(role["source"])
+    for server in SERVERS:
+        shutil.rmtree(server.home / "weights", ignore_errors=True)      # 0.24.0 linked them here.
+    ok("Splash weights present")
 
 
 def stop(*servers: Server) -> bool:
-    """Unregister these servers, or all; return whether one was registered.
-
-    Their links go too: one that stays holds the weights after `ollama rm`.
-    """
+    """Unregister these servers, or all; return whether one was registered."""
     from . import install as services
     existed = False
     for server in servers or SERVERS:
@@ -333,7 +235,6 @@ def stop(*servers: Server) -> bool:
             existed = True
             services._bootout(server.label)
             path.unlink()
-        shutil.rmtree(server.home / "weights", ignore_errors=True)
     return existed
 
 
@@ -355,14 +256,14 @@ def _launch(server: Server) -> None:
     if not (services.agent_runs(server.label, argv) and wait_until(lambda: _alive(server), 30, 1)):
         others = [other for other in SERVERS if other != server]
         if not wait_until(lambda: all(map(_released, others)), 60, 1):
-            raise SplashError("the other Splash model is answering and keeps its memory; run ailocal start "
+            raise EngineError("the other Splash model is answering and keeps its memory; run ailocal start "
                               "when it has finished")
         _free_ollama()
         services._write_agent(server.label, argv, keep_alive=True,
                               env={"SPLASH_DATA_DIR": str(server.home / "data")}, cwd=runtime_dir())
         wait_until(lambda: state(server) == "ready", 120, 1)
     if not _alive(server):
-        raise SplashError(f"it is {state(server)}; see {services.LOG_DIR / f'{server.label}.err.log'}")
+        raise EngineError(f"it is {state(server)}; see {services.LOG_DIR / f'{server.label}.err.log'}")
 
 
 def start() -> None:
@@ -379,16 +280,16 @@ def start() -> None:
         return
     if problem := host_problem():
         stop()
-        raise SplashError(problem)
+        raise EngineError(problem)
     if not verify() or not (_draft_dir() / "model.safetensors").is_file():
         stop()
-        raise SplashError("Splash is not installed for this profile; run ailocal install")
+        raise EngineError("Splash is not installed for this profile; run ailocal install")
     failed = []
     for server in wanted:
         aliases = ", ".join(f"ailocal-{name}" for name in roles(server))
         try:
             _launch(server)
-        except (OSError, ValueError, SplashError) as error:
+        except (OSError, ValueError, EngineError) as error:
             if not _alive(server):
                 stop(server)
             failed.append(f"{aliases}: {error}")
@@ -397,17 +298,17 @@ def start() -> None:
             ok(f"Splash serves {aliases}")
         else:
             failed.append(f"{aliases}: Splash runs but is not ready: memory is short or its engine is recovering")
-    _prune(runtime_dir())
+    engine_runtime.prune("splash", runtime_dir())
     if failed:
-        raise SplashError("; ".join(failed))
+        raise EngineError("; ".join(failed))
 
 
 def remove() -> None:
-    """Remove the agent, the links, the draft and every intact runtime."""
+    """Remove the agents, the draft and every intact runtime, no weights."""
     stop()
     for root in (_data(), _drafts()):
         shutil.rmtree(root, ignore_errors=True)
-    for path in (kept := _prune()):
+    for path in (kept := engine_runtime.prune("splash")):
         warn(f"kept a modified Splash runtime; delete it yourself if you do not use it: {path}")
-    if _runtimes().is_dir() and not kept:
-        _runtimes().rmdir()
+    if engine_runtime.root_of("splash").is_dir() and not kept:
+        engine_runtime.root_of("splash").rmdir()

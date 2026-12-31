@@ -23,7 +23,7 @@ BOLD, RESET = "\033[1;36m", "\033[0m"
 
 
 def _expected() -> tuple[list[str], dict[str, int], list[str]]:
-    """Return aliases, advertised geometry and required backends of the tier."""
+    """Return aliases, advertised geometry and the models Ollama must have."""
     from ailocal import policy as P
 
     tier = P.resolve_active_tier()
@@ -37,7 +37,7 @@ def _expected() -> tuple[list[str], dict[str, int], list[str]]:
             continue
         aliases.append(f"ailocal-{role}")
         geometry[f"ailocal-{role}"] = cfg["context_input"]
-        if cfg.get("active"):
+        if cfg.get("active") and cfg["engine"] == "ollama":
             backends.append(cfg["active"])
     return aliases, geometry, sorted(set(backends))
 
@@ -70,11 +70,12 @@ def _check(argv: list[str]) -> int:
     section("Configuration", C.deterministic_checks())
 
     runtime = [S.check_docker(), S.check_container(), S.check_config_mount(), S.check_litellm_version(),
-               S.check_proxy_health(), S.check_ollama(), S.check_managed_ollama_runtime(),
-               S.check_models_present(backends)]
-    runtime += S.check_splash()
-    if P.ollama_patch_selection():
-        runtime.append(S.check_selected_ollama_runtime())
+               S.check_proxy_health()]
+    if P.uses_ollama():
+        runtime += [S.check_ollama(), S.check_managed_ollama_runtime(), S.check_models_present(backends)]
+        if P.ollama_patch_selection():
+            runtime.append(S.check_selected_ollama_runtime())
+    runtime += [*S.check_splash(), *S.check_completion()]
     runtime += S.check_aliases(token, aliases)
     runtime += S.check_geometry(token, geometry)
     fast = P.effective_capability("fast")

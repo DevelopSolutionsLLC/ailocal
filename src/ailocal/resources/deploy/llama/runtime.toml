@@ -1,0 +1,6 @@
+# The llama.cpp release that serves autocomplete with `engine = "llama-server"`.
+# llama.cpp publishes no checksums file, so this pin is trust on first use: an
+# advisory or a measured gain moves it, not a newer build.
+version = "b13683"
+url = "https://github.com/ggml-org/llama.cpp/releases/download/b13683/llama-b13683-bin-macos-arm64.tar.gz"
+sha256 = "6883f442716abeedd0aedb4cf896a27d2ac20d01a5c0b2acd3bfa02104e240c7"

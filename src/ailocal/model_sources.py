@@ -1,12 +1,15 @@
-"""Provision reviewed model assets through Ollama's native import interfaces.
+"""Provision reviewed model assets, for Ollama or for ailocal's own store.
 
-GGUF recipes use Ollama's pull/create with a pinned weight hash; draft heads
-and projectors are pinned the same way. A pinned snapshot is either GGUF files,
+`store` keeps the pinned files of a role that another engine serves. The rest
+goes through Ollama's native import interfaces: GGUF recipes use Ollama's
+pull/create with a pinned weight hash; draft heads and projectors are pinned the
+same way. A pinned snapshot is either GGUF files,
 imported as they are, or original weights that `ollama create` quantizes; no
 other recipe rewrites weights.
 """
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import os
@@ -66,8 +69,21 @@ def _valid(path: Path, entry: dict) -> bool:
     return digest.hexdigest() == (lfs["sha256"] if lfs else entry["blobId"])
 
 
-def fetch(source: dict, *, timeout: int = 4 * 3600) -> Path:
-    """Cache a commit-pinned snapshot with size and Git/LFS digest checks."""
+def _ollama_blob(entry: dict) -> Path | None:
+    """Return the file in Ollama's store that claims to be this one, or None."""
+    blob = policy.ollama_model_store() / "blobs" / ("sha256-" + (entry.get("lfs") or {}).get("sha256", "none"))
+    try:
+        return blob if blob.stat().st_size == entry["size"] else None
+    except OSError:
+        return None
+
+
+def fetch(source: dict, *, timeout: int = 4 * 3600, imported: bool = True) -> Path:
+    """Cache a commit-pinned snapshot with size and Git/LFS digest checks.
+
+    A file that Ollama's store has is linked, not downloaded. `imported` keeps
+    room for the second copy that an import writes.
+    """
     repo, revision = source["repository"], source["revision"]
     root = policy.state_root() / "model-sources" / revision
     root.mkdir(parents=True, exist_ok=True)
@@ -103,14 +119,18 @@ def fetch(source: dict, *, timeout: int = 4 * 3600) -> Path:
                 name.endswith((".json", ".safetensors", ".jinja", ".txt")) or name == "LICENSE"):
             wanted.append((remote, name, entry))
     total = sum(entry["size"] for _, _, entry in wanted)
+    for _, name, entry in wanted:
+        if not (root / name).exists() and (blob := _ollama_blob(entry)):
+            with contextlib.suppress(OSError):      # On another volume it is downloaded.
+                os.link(blob, root / name)
     held = sum(entry["size"] for _, name, entry in wanted
                if (root / name).is_file() and (root / name).stat().st_size == entry["size"])
     # The originals stay until the import ends; mxfp8 is about half their size.
-    need = total - held + (total * 6 // 10 if "quantize" in source else total)
+    need = total - held + (0 if not imported else total * 6 // 10 if "quantize" in source else total)
     free = shutil.disk_usage(root).free
     if free < need:
-        print(f"  {repo} needs {need / 1e9:.0f} GB free during the import; {free / 1e9:.0f} GB is free", flush=True)
-        raise OSError("not enough disk space for the import")
+        print(f"  {repo} needs {need / 1e9:.0f} GB free; {free / 1e9:.0f} GB is free", flush=True)
+        raise OSError("not enough disk space for the model")
     weights = False
     for remote, name, entry in wanted:
         weights |= name.endswith((".safetensors", ".gguf"))
@@ -139,6 +159,37 @@ def fetch(source: dict, *, timeout: int = 4 * 3600) -> Path:
     if not weights or not chosen and not (root / "config.json").is_file():
         raise ValueError("model source lacks weights or config")
     return root
+
+
+def _stored_paths(source: dict) -> list[Path]:
+    folder = policy.weights_root() / source["revision"]
+    return [folder / Path(name).name for name in source["files"]]
+
+
+def stored(source: dict) -> list[Path] | None:
+    """Return the source's files in ailocal's store, or None when one lacks."""
+    paths = _stored_paths(source)
+    return paths if all(path.is_file() for path in paths) else None
+
+
+def store(source: dict) -> None:
+    """Put the source's checked files in ailocal's store."""
+    if stored(source):
+        return
+    fetched = fetch(source, imported=False)
+    for path in _stored_paths(source):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        shutil.move(fetched / path.name, path)
+    shutil.rmtree(fetched)
+
+
+def prune_store(kept: list[dict]) -> None:
+    """Delete stored revisions that no source in `kept` names."""
+    names = {source["revision"] for source in kept}
+    for folder in policy.weights_root().iterdir() if policy.weights_root().is_dir() else ():
+        if folder.name not in names:
+            shutil.rmtree(folder)
+            print(f"  Deleted the unused weights {folder}", flush=True)
 
 
 def _receipts() -> Path:
@@ -360,16 +411,16 @@ def _import_snapshot(model: str, source: dict, root: Path) -> bool:
     return True
 
 
-def install(model: str, source: dict, check: bool = True) -> bool:
-    """Import a pinned model; `check` that Ollama can load it."""
+def install(model: str, source: dict) -> bool:
+    """Import a pinned model and check that Ollama can load it."""
     try:
         if "model" in source:
-            if not _native(model, source) or check and not verify_load(model):
+            if not _native(model, source) or not verify_load(model):
                 return False
             _record(model, source)
             return True
         root = fetch(source)
-        if not _import_snapshot(model, source, root) or check and not verify_load(model):
+        if not _import_snapshot(model, source, root) or not verify_load(model):
             _report_kept(source)
             return False
         _record(model, source)

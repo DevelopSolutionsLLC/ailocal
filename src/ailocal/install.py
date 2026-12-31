@@ -550,20 +550,21 @@ OLLAMA_APP = Path("/Applications/Ollama.app")
 def require_prerequisites() -> None:
     """Refuse to install onto a machine that cannot run the result."""
     step("Prerequisites")
-    missing = [(label, how) for cmd, label, how in PREREQUISITES if not _has(cmd)]
+    needed = [entry for entry in PREREQUISITES if entry[0] != "ollama" or policy.uses_ollama()]
+    missing = [(label, how) for cmd, label, how in needed if not _has(cmd)]
     if missing:
         print("  This machine is missing:")
         for label, how in missing:
             print(f"    - {label:16} {how}")
         raise SystemExit("\n  Install those, then re-run ailocal install.")
-    if OLLAMA_APP.exists():
+    if OLLAMA_APP.exists() and policy.uses_ollama():
         raise SystemExit(f"  {OLLAMA_APP} competes with the managed server for :11434.\n"
                          "    brew uninstall --cask ollama-app   # or move it to the Trash; "
                          "then re-run ailocal install")
     if _run("docker", "ps", capture=True).returncode:
         raise SystemExit("  Docker is installed but the daemon is not responding.\n"
                          "    open -a Docker      # then re-run ailocal install")
-    ok(f"{', '.join(label for _, label, _ in PREREQUISITES)} present, Docker running")
+    ok(f"{', '.join(label for _, label, _ in needed)} present, Docker running")
 
 
 def _wait(predicate: Callable[[], bool], attempts: int, delay: float) -> bool:
@@ -756,6 +757,20 @@ def remove_login_agents() -> None:
     Reached from `ailocal teardown`; each is something install created.
     """
     step("Removing ailocal startup LaunchAgents")
+    remove_ollama_agents()
+    if LOG_DIR.exists():
+        shutil.rmtree(LOG_DIR, ignore_errors=True)
+        ok(f"removed {LOG_DIR}")
+    _clear_legacy_app_override()
+    for line in prune_owned_runtimes():
+        print(f"  {line}")
+    from . import completion, splash
+    splash.remove()
+    completion.remove()
+
+
+def remove_ollama_agents() -> None:
+    """Remove Ollama's agents and their session environment, not its models."""
     for label in AGENTS + RETIRED_AGENTS:
         _bootout(label)
         if (plist := LA_DIR / f"{label}.plist").exists():
@@ -764,14 +779,6 @@ def remove_login_agents() -> None:
     for key in sorted(set(OLLAMA_ENV) | {"OLLAMA_NUM_PARALLEL"}):
         _run("launchctl", "unsetenv", key, capture=True, timeout=5)
     ok("cleared the OLLAMA_* session environment com.ailocal.ollama-env published")
-    if LOG_DIR.exists():
-        shutil.rmtree(LOG_DIR, ignore_errors=True)
-        ok(f"removed {LOG_DIR}")
-    _clear_legacy_app_override()
-    for line in prune_owned_runtimes():
-        print(f"  {line}")
-    from . import splash
-    splash.remove()
 
 
 def prune_owned_runtimes() -> list[str]:
@@ -954,24 +961,25 @@ def _installed_models() -> dict:
 
 
 def pull_models() -> int:
-    """Pull the active tier's enabled models, deduped, minus what is on disk."""
+    """Pull the enabled models that Ollama serves, minus what is on disk."""
+    roles = {name: cfg for name, cfg in policy.effective_summary()["roles"].items()
+             if cfg.get("enabled", True) and cfg["engine"] == "ollama"}
+    if not roles:
+        ok("no role is served by Ollama; it needs no model")
+        return 0
     binary = policy.ollama_binary()
     if not command_output(binary, "list"):
         raise SystemExit("  Ollama daemon is not responding.\n"
                          f"    launchctl kickstart -k gui/{os.getuid()}/com.ailocal.ollama")
 
-    roles = policy.effective_summary()["roles"]
     wanted: dict[str, list[str]] = {}
     sources = {}
-    # A load check would put a second copy beside the one Splash holds.
-    on_ollama = {cfg["model"] for cfg in roles.values() if cfg.get("engine", "ollama") == "ollama"}
     for cap, cfg in sorted(roles.items()):
-        if cfg.get("enabled", True):
-            wanted.setdefault(cfg["model"], []).append(cap)
-            if cfg.get("source"):
-                if cfg["model"] in sources and sources[cfg["model"]] != cfg["source"]:
-                    raise SystemExit("conflicting source declarations for one model")
-                sources[cfg["model"]] = cfg["source"]
+        wanted.setdefault(cfg["model"], []).append(cap)
+        if cfg.get("source"):
+            if cfg["model"] in sources and sources[cfg["model"]] != cfg["source"]:
+                raise SystemExit("conflicting source declarations for one model")
+            sources[cfg["model"]] = cfg["source"]
 
     from .model_sources import current
     have = _installed_models()
@@ -983,7 +991,7 @@ def pull_models() -> int:
                 return gb, tag not in sources or current(tag, sources[tag])
         return 0.0, False
 
-    step("Model set for this profile")
+    step("Models that Ollama serves for this profile")
     present_gb = need_gb = 0.0
     for tag, users in sorted(wanted.items()):
         gb, present = size_of(tag)
@@ -1008,19 +1016,18 @@ def pull_models() -> int:
         if size_of(tag)[1]:
             # A second load would evict it from under the session using it.
             in_use = tag in loaded()
-            succeeded = in_use or tag not in on_ollama or verify_load(tag)
+            succeeded = in_use or verify_load(tag)
             if succeeded:
-                state = "in use" if in_use else "load checked" if tag in on_ollama else "served by Splash"
-                ok(f"{tag}  (already installed; {state})")
+                ok(f"{tag}  (already installed; {'in use' if in_use else 'load checked'})")
         else:
             if tag in sources:
                 from .model_sources import install as import_model
-                succeeded = import_model(tag, sources[tag], check=tag in on_ollama)
+                succeeded = import_model(tag, sources[tag])
             else:
                 succeeded = (_run(binary, "pull", tag).returncode == 0
                              and verify_load(tag))
             if succeeded:
-                ok(f"{tag}  installed; {'load checked' if tag in on_ollama else 'served by Splash'}")
+                ok(f"{tag}  installed; load checked")
         if not succeeded:
             warn(f"{tag}  installation incomplete")
             failed = True
@@ -1380,6 +1387,62 @@ def validate_install_args(argv: list[str]) -> None:
         index += 1
 
 
+def _set_up_ollama(requested_patch: str | None) -> int:
+    """Run the selected Ollama under launchd; return 1 when it is not serving."""
+    # Build/test first: a failed candidate never stops the running runtime.
+    candidate_binary = None
+    if requested_patch not in (None, "none"):
+        step("Preparing the reviewed Ollama loader patch")
+        from . import ollama_patch
+        try:
+            candidate_binary = str(ollama_patch.prepare())
+        except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
+            # Show the step's last lines: they name the failing test or check.
+            detail = " ".join(str(error).strip().splitlines()[-3:])[-400:]
+            warn(f"Patched Ollama preparation failed ({type(error).__name__}): {detail}; "
+                 "the current service and runtime selection were preserved")
+            return 1
+    elif requested_patch == "none":
+        candidate_binary = policy.stock_ollama_binary()
+
+    step("Configuring Ollama")
+    agent = LA_DIR / "com.ailocal.ollama.plist"
+    previous_agent = None
+    try:
+        previous_agent = agent.read_bytes() if agent.is_file() else None
+        configure_ollama_services(binary=candidate_binary)
+    except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
+        detail = str(error) if isinstance(error, (OSError, RuntimeError, ValueError)) else type(error).__name__
+        warn(f"Ollama activation failed ({detail}); "
+             "the authored runtime selection was not changed")
+        return 1
+    try:
+        _retire_model_warmup()
+    except (OSError, RuntimeError, subprocess.SubprocessError) as error:
+        warn(f"Could not retire the old login model preload ({error}); installation is incomplete")
+        return 1
+    stock = requested_patch == "none" or (requested_patch is None and not policy.ollama_patch_selection())
+    if requested_patch is not None:
+        from . import environment
+        try:
+            environment.set_ollama_patch("" if requested_patch == "none" else requested_patch)
+        except OSError:
+            try:
+                _restore_ollama_agent(previous_agent)
+            except (OSError, RuntimeError, subprocess.SubprocessError):
+                warn("Runtime selection could not be saved and service rollback failed. "
+                     "Repair configuration permissions, then re-run ailocal install with the selected --ollama-patch option.")
+                return 1
+            warn("Runtime selection could not be saved; the prior service was restored. "
+                 "Repair configuration permissions and retry.")
+            return 1
+    if stock:
+        # Nothing selects a patched runtime; a leftover build has no owner.
+        for line in prune_owned_runtimes():
+            print(f"  {line}")
+    return 0
+
+
 def cmd_install(argv: list[str]) -> int:
     if {"-h", "--help"} & set(argv):
         print(USAGE)
@@ -1442,6 +1505,7 @@ def cmd_install(argv: list[str]) -> int:
     step("Detecting hardware profile")
     ram = _memory_gb()
     tier = select_tier(_opt(argv, "--profile") or "", assume_yes)
+    policy.require_ollama_for_its_roles()
     required_patch = policy.required_runtime_patch(tier)
     if required_patch and requested_patch == "none":
         raise SystemExit("The selected profile requires the patched Ollama runtime. "
@@ -1457,57 +1521,12 @@ def cmd_install(argv: list[str]) -> int:
     step("Configuring environment")
     _write_env(assume_yes)
 
-    # Build/test first: a failed candidate never stops the running runtime.
-    candidate_binary = None
-    if requested_patch not in (None, "none"):
-        step("Preparing the reviewed Ollama loader patch")
-        from . import ollama_patch
-        try:
-            candidate_binary = str(ollama_patch.prepare())
-        except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
-            # Show the step's last lines: they name the failing test or check.
-            detail = " ".join(str(error).strip().splitlines()[-3:])[-400:]
-            warn(f"Patched Ollama preparation failed ({type(error).__name__}): {detail}; "
-                 "the current service and runtime selection were preserved")
-            return 1
-    elif requested_patch == "none":
-        candidate_binary = policy.stock_ollama_binary()
-
-    step("Configuring Ollama")
-    agent = LA_DIR / "com.ailocal.ollama.plist"
-    previous_agent = None
-    try:
-        previous_agent = agent.read_bytes() if agent.is_file() else None
-        configure_ollama_services(binary=candidate_binary)
-    except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
-        detail = str(error) if isinstance(error, (OSError, RuntimeError, ValueError)) else type(error).__name__
-        warn(f"Ollama activation failed ({detail}); "
-             "the authored runtime selection was not changed")
+    if not policy.uses_ollama():
+        step("Ollama is turned off (AILOCAL_OLLAMA)")
+        remove_ollama_agents()
+        ok("its models stay on disk")
+    elif _set_up_ollama(requested_patch):
         return 1
-    try:
-        _retire_model_warmup()
-    except (OSError, RuntimeError, subprocess.SubprocessError) as error:
-        warn(f"Could not retire the old login model preload ({error}); installation is incomplete")
-        return 1
-    stock = requested_patch == "none" or (requested_patch is None and not policy.ollama_patch_selection())
-    if requested_patch is not None:
-        from . import environment
-        try:
-            environment.set_ollama_patch("" if requested_patch == "none" else requested_patch)
-        except OSError:
-            try:
-                _restore_ollama_agent(previous_agent)
-            except (OSError, RuntimeError, subprocess.SubprocessError):
-                warn("Runtime selection could not be saved and service rollback failed. "
-                     "Repair configuration permissions, then re-run ailocal install with the selected --ollama-patch option.")
-                return 1
-            warn("Runtime selection could not be saved; the prior service was restored. "
-                 "Repair configuration permissions and retry.")
-            return 1
-    if stock:
-        # Nothing selects a patched runtime; a leftover build has no owner.
-        for line in prune_owned_runtimes():
-            print(f"  {line}")
 
     # Generate before pulling: the plan renders from the generated artifact.
     step("Generating configuration")
@@ -1533,12 +1552,17 @@ def cmd_install(argv: list[str]) -> int:
         step("Model installation needs attention")
         return 1
 
-    from . import splash
+    from . import completion, model_sources, splash
     try:
         splash.install()
-        splash.start()
+        completion.install()
+        model_sources.prune_store([cfg["source"] for cfg in policy.effective_summary()["roles"].values()
+                                   if cfg["engine"] != "ollama" and cfg.get("source")])
+        problems = runtime.start_engines()
     except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
-        warn(f"Splash is not serving ({error}); its roles answer with an error until it does")
+        problems = [str(error)]
+    if problems:
+        warn(f"{'; '.join(problems)}. The roles it serves answer with an error until it does")
         return 1
 
     # --yes never edits existing user files (~/.zshrc, VS Code, OpenCode's

@@ -19,6 +19,9 @@ def require(tag: str, digest: str | None) -> int:
     Idempotent: a present model with the expected digest is not pulled again.
     A pull that leaves another digest fails rather than serve a different build.
     """
+    if not policy.uses_ollama():
+        bad(f"OLLAMA_OFF: {tag} needs Ollama, which AILOCAL_OLLAMA=off turns off on this Mac")
+        return 1
     held = model_sources._digest(tag)
     if held and (digest is None or held == digest):
         ok(f"{tag} present ({held[:12]})")

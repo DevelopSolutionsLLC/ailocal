@@ -293,7 +293,8 @@ def _self(mode: str) -> Component:
 
 
 def report(mode: str = LOCAL) -> dict:
-    components = _images(mode) + [_ollama(mode)] + _vendored(mode) + [_self(mode)]
+    from . import policy
+    components = _images(mode) + ([_ollama(mode)] if policy.uses_ollama() else []) + _vendored(mode) + [_self(mode)]
     status = ("updates_available" if any(c.state == AVAILABLE for c in components)
               else "blocked" if any(c.state == BLOCKED for c in components)
               else "degraded" if any(c.state == DEGRADED for c in components)

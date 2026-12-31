@@ -364,6 +364,22 @@ def _check_splash_server(server: Server) -> CheckResult:
                        "is intact, accepts its key and refuses a request without it")
 
 
+def check_completion() -> list[CheckResult]:
+    """Check the server of a completion role on llama-server."""
+    from .. import completion, primitives
+    if not completion.role():
+        return []
+    if not completion.verify():
+        return [CheckResult("llama-server", FAIL, "llama-server is absent or modified", remediation="ailocal install")]
+    if (state := completion.state()) != "ready":
+        return [CheckResult("llama-server", FAIL, f"llama-server for completion is {state}", remediation="ailocal start")]
+    status, _ = primitives.fetch(f"{completion.URL}/props", direct=True)
+    if status != 401:
+        return [CheckResult("llama-server", FAIL, f"llama-server answered {status} to a request without a key")]
+    return [CheckResult("llama-server", PASS, f"llama-server {completion.spec()['version']} serves completion, "
+                        "is intact, accepts its key and refuses a request without it")]
+
+
 def check_models_present(required: list[str]) -> CheckResult:
     installed = ollama_installed()
     missing = [m for m in required

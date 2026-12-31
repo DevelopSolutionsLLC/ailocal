@@ -39,7 +39,7 @@ def check_cli_tools() -> list[CheckResult]:
     # Required tools only; jq use always falls back. rg: generated instructions
     # use it, macOS ships none, Claude Code falls back to PATH's (#64).
     for tool, fix in (("docker", "brew install --cask docker-desktop"),
-                      ("ollama", "brew install --cask ollama-binary"),
+                      *([("ollama", "brew install --cask ollama-binary")] if P.uses_ollama() else []),
                       ("rg", "brew install ripgrep")):
         found = shutil.which(tool)
         out.append(CheckResult(f"cli:{tool}", PASS if found else WARN,
@@ -90,7 +90,8 @@ def check_opencode_release() -> CheckResult:
 
 def outdated_tools() -> list[CheckResult]:
     """Return a warning for each supporting tool that needs an upgrade."""
-    return [r for r in (check_ollama_release(), check_opencode_release()) if r.status is WARN]
+    results = [check_ollama_release()] if P.uses_ollama() else []
+    return [r for r in (*results, check_opencode_release()) if r.status is WARN]
 
 
 def _models_dir() -> str:
@@ -153,10 +154,8 @@ def check_parallelism(context: int) -> CheckResult:
 
 
 def doctor_only_checks(primary_model: str, primary_context: int) -> list[CheckResult]:
-    results = [check_env_file()]
-    results += check_cli_tools()
-    results.append(check_ollama_release())
-    results += check_model_store()
-    results += [check_residency(primary_model),
-                check_parallelism(primary_context)]
-    return results
+    results = [check_env_file(), *check_cli_tools()]
+    if not P.uses_ollama():
+        return results
+    return [*results, check_ollama_release(), *check_model_store(),
+            check_residency(primary_model), check_parallelism(primary_context)]
