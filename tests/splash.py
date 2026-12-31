@@ -213,7 +213,7 @@ class Splash(unittest.TestCase):
         (draft := splash._draft_dir()).mkdir(parents=True)
         (draft / "model.safetensors").write_text("")
 
-        def start(up, health=200, key=200, busy=(), ollama=()):
+        def start(up, ready=200, health=200, key=200, busy=(), ollama=()):
             """Return what start did, its error and who stays registered."""
             did, up = [], set(up)
             for agent in agents.values():
@@ -228,7 +228,7 @@ class Splash(unittest.TestCase):
                 if url.endswith("/release"):
                     did.append(f"free {server.name}")
                     return (409 if server.name in busy else 200), b""
-                return (health if url.endswith("/ready") else key), b""
+                return {"ready": ready, "health": health}.get(url.rpartition("/")[2], key), b""
             def write(label, argv, **_):
                 did.append(f"launch {argv[-1]}")
                 up.add(argv[-1])
@@ -249,9 +249,12 @@ class Splash(unittest.TestCase):
         self.assertEqual(start(both), ([], None, both))
         self.assertFalse(old.exists())
         self.assertEqual(start([]), (["launch cyber", "free cyber", "launch main"], None, both), "one loads at a time")
-        did, error, stay = start(both, health=503)
+        did, error, stay = start(both, ready=503)
         self.assertEqual((did, stay), ([], both), "a restart would end the requests of a server short of memory")
         self.assertIn("not ready", error)
+        did, error, stay = start(both, ready=503, health=503)
+        self.assertEqual((did, stay), ([], both), "a second engine would not fit beside one that cannot be ended")
+        self.assertIn("restart this Mac", error)
         did, error, stay = start(["cyber"], busy=["cyber"])
         self.assertEqual((did, stay), (["free cyber"], ["cyber"]), "the busy server stays")
         self.assertIn("run ailocal start when it has finished", error)

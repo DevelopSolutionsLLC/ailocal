@@ -352,9 +352,8 @@ def check_splash() -> list[CheckResult]:
 def _check_splash_server(server: Server) -> CheckResult:
     from .. import primitives, splash
     name, aliases = f"splash-{server.name}", ", ".join(splash.roles(server))
-    if (state := splash.state(server)) == "not ready":
-        return CheckResult(name, WARN, f"Splash for {aliases} runs but is not ready: memory is short or its "
-                           "engine is recovering")
+    if (state := splash.state(server)) in splash.WHY:
+        return CheckResult(name, WARN if state == "not ready" else FAIL, f"Splash for {aliases} {splash.WHY[state]}")
     if state != "ready":
         return CheckResult(name, FAIL, f"Splash for {aliases} is {state}", remediation="ailocal start")
     status, _ = primitives.fetch(f"{server.url}/v1/models", direct=True)

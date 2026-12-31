@@ -172,23 +172,31 @@ def _ask(server: Server, path: str, timeout: float, payload: dict | None = None)
                       headers={"Authorization": f"Bearer {environment.value(KEY)}"})[0]
 
 
+#: The states of a live server that does not serve, and what each one means.
+WHY = {"not ready": "runs but is not ready: memory is short or its engine is recovering",
+       "stuck": "is stuck: macOS cannot end its failed engine; restart this Mac"}
+
+
 def state(server: Server) -> str:
     """Return "ready", or what the server does instead.
 
     "not ready" is a live server that is short of memory or recovering; a
-    restart would end its requests and load the model again.
+    restart would end its requests and load the model again. "stuck" is one
+    whose failed engine macOS cannot end (incoai/splash#1189): only a restart
+    of the Mac does.
     """
     try:
         status = _ask(server, "/v1/models", timeout=5)
         if status != 200:
             return f"answering {status} to its own key"
-        return "ready" if http_fetch(f"{server.url}/ready", timeout=5, direct=True)[0] == 200 else "not ready"
+        ready, health = (http_fetch(f"{server.url}/{name}", timeout=5, direct=True)[0] for name in ("ready", "health"))
+        return "ready" if ready == 200 else "stuck" if health == 503 else "not ready"
     except Unreachable:
         return "not answering"
 
 
 def _alive(server: Server) -> bool:
-    return state(server) in ("ready", "not ready")
+    return state(server) in WHY | {"ready": ""}
 
 
 def _released(server: Server) -> bool:
@@ -292,10 +300,10 @@ def start() -> None:
                 stop(server)
             failed.append(f"{aliases}: {error}")
             continue
-        if state(server) == "ready":
+        if (now_is := state(server)) == "ready":
             ok(f"Splash serves {aliases}")
         else:
-            failed.append(f"{aliases}: Splash runs but is not ready: memory is short or its engine is recovering")
+            failed.append(f"{aliases}: Splash {WHY.get(now_is, f'is {now_is}')}")
     engine_runtime.prune("splash", runtime_dir())
     if failed:
         raise EngineError("; ".join(failed))

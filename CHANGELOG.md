@@ -9,6 +9,7 @@ Release policy and the meaning of each bump: [docs/maintenance.md](docs/maintena
 - `AILOCAL_OLLAMA=off` in `.env.local` turns Ollama off for ailocal: install removes its launchd agents, and start, check, audit and update no longer need it (#282). Every enabled role must name another engine. The Ollama program and its models stay on disk. Without the line nothing changes. [The guide](docs/guide.md) has the steps.
 - `[completion]` can name `engine = "llama-server"`, llama.cpp's server at a pinned release, so autocomplete needs no Ollama (#282). For one fill-in-the-middle prompt it wrote the same text as Ollama.
 - `ailocal audit` reads llama.cpp's advisories and compares its numbered build with the range and the fix that each one names.
+- `ailocal check` says to restart the Mac when macOS cannot end a failed Splash engine (incoai/splash#1189). Nothing else helps then, and `ailocal start` leaves the server alone.
 
 ### Changed
 
