@@ -1,11 +1,13 @@
 """Tell a model when a tool call it repeats keeps returning the same result.
 
 Qwen4 at 3 bits can run one call, or a short cycle of calls, until the client
-stops it (#272). The request to Ollama, where all three client protocols have
-one shape, then carries the first run and the last one, marked with the count:
-a model that sees more equal steps ignores the notice. A step whose text was not
-said before stays. Nothing is stored. While a loop runs, the prompt cache holds
-up to its first run; after it, later turns send the same bytes again.
+stops it (#272). From MIN_RUNS equal runs on, the request to Ollama, where all
+three client protocols have one shape, carries the first run and the last one,
+marked with the count: a model that sees more equal steps ignores the notice.
+Fewer runs go out as they are, since a wait for a job or a check that the user
+wants several times also repeats a call (#278). A step whose text was not said
+before stays. Nothing is stored. While a loop runs, the prompt cache holds up to
+its first run; after it, later turns send the same bytes again.
 Scope: backends the registry's `repeat_notice` names.
 """
 from __future__ import annotations
@@ -23,8 +25,10 @@ log = logging.getLogger("ailocal.repeat_notice")
 
 #: The wording is part of the measurement in registry.yaml; measure a change.
 NOTICE = ("\n\n[Notice: this exact call has now run {count} times and returned the same result each "
-          "time. Running it again gives no new information. Use the result you have: take a different "
-          "step, or finish and report.]")
+          "time. If the result says that work is still running, or you were asked for this many runs, "
+          "keep calling it until that is done. If not, running it again gives no new information: use "
+          "the result you have, take a different step, or finish and report.]")
+MIN_RUNS = 20
 PATCH_MARKER = "_ailocal_repeat_notice"
 
 #: OpenCode sends this for an old result; different results then look equal.
@@ -84,36 +88,51 @@ def _steps(messages: Sequence[dict[str, Any]]) -> Iterator[_Step | None]:
 
 
 def with_repeat_notice(messages: Sequence[dict[str, Any]]) -> tuple[list[dict[str, Any]], int]:
-    """Return the messages to send, and how often the last step has run.
+    """Return the messages to send, and the last step's runs if it is marked.
 
     A step repeats when its calls and results equal an earlier step's and no
     step since then was new, so a test run again after an edit does not count.
-    Of repeats in a row only the last is sent, marked; the first run stays.
+    Once one of the repeats in a row is run MIN_RUNS, only the last of them is
+    sent, marked; the first run stays.
     """
     out: list[dict[str, Any] | None] = list(messages)
     runs: dict[str, tuple[int, int]] = {}
     said: set[str] = set()
-    repeat: slice | None = None
-    new = count = 0
+    held: list[tuple[_Step, int, bool]] = []    # repeats in a row, runs, old text
+    new = 0
+
+    def close() -> int:
+        """Shorten the repeats in a row; return the last one's runs."""
+        if max((count for _, count, _ in held), default=0) < MIN_RUNS:
+            held.clear()
+            return 0
+        for step, count, old_text in held:
+            if old_text and step is not held[-1][0]:
+                out[step.first:step.last + 1] = [None] * (step.last + 1 - step.first)
+            else:
+                text = messages[step.last]["content"]
+                out[step.last] = {**messages[step.last], "content": text + NOTICE.format(count=count)}
+        count = held[-1][1]
+        held.clear()
+        return count
+
     for step in _steps(messages):
         if step is None:
-            runs, repeat, count = {}, None, 0
+            close()
+            runs = {}
             continue
         seen, count = runs.get(step.key, (0, 0))
         new += not count or step.cleared
         count = count + 1 if seen == new else 1
         runs[step.key] = new, count
-        repeated_text = step.said <= said
+        old_text = step.said <= said
         said |= step.said
-        text = messages[step.last].get("content")
-        if count == 1 or not isinstance(text, str):
-            repeat = None
-            continue
-        if repeat:
-            out[repeat] = [None] * (repeat.stop - repeat.start)
-        repeat = slice(step.first, step.last + 1) if repeated_text else None
-        out[step.last] = {**messages[step.last], "content": text + NOTICE.format(count=count)}
-    return [m for m in out if m is not None], count
+        if count == 1 or not isinstance(messages[step.last].get("content"), str):
+            close()
+        else:
+            held.append((step, count, old_text))
+    marked = close()
+    return [m for m in out if m is not None], marked
 
 
 def apply_repeat_notice() -> str:
@@ -135,7 +154,7 @@ def apply_repeat_notice() -> str:
         try:
             if registry.gets_repeat_notice(model) and isinstance(request, dict):
                 request["messages"], count = with_repeat_notice(request["messages"])
-                if count > 1:
+                if count:
                     log.warning("repeat_notice: %s ran the same call %d times with the same result", model, count)
         except Exception as exc:  # noqa: BLE001 - never fail a request over a notice
             log.warning("repeat_notice: not applied (%s)", exc)
